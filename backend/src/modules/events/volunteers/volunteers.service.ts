@@ -22,14 +22,14 @@ export class VolunteersService {
 
     const identifier = dto.identifier.trim();
 
-    // Find student/user by ID or Email
+    // Find student/user by ID, Enrollment No., UG No., or Email (NO name search)
     const targetUser = await this.prisma.user.findFirst({
       where: {
         OR: [
           { id: identifier },
-          { email: identifier },
-          { email: { contains: identifier } },
-          { fullName: { contains: identifier } },
+          { enrollmentNumber: { equals: identifier, mode: 'insensitive' } },
+          { ugNumber: { equals: identifier, mode: 'insensitive' } },
+          { email: { equals: identifier, mode: 'insensitive' } },
         ],
       },
     });
@@ -72,6 +72,104 @@ export class VolunteersService {
         },
       },
     });
+  }
+
+  async searchStudents(
+    eventId: string,
+    query: string,
+    currentUser: AuthenticatedUser,
+  ) {
+    await this.verifyEventAdmin(eventId, currentUser);
+    const q = query.trim();
+    if (!q) return [];
+
+    return this.prisma.user.findMany({
+      where: {
+        OR: [
+          { enrollmentNumber: { startsWith: q, mode: 'insensitive' } },
+          { enrollmentNumber: { contains: q, mode: 'insensitive' } },
+          { ugNumber: { startsWith: q, mode: 'insensitive' } },
+          { ugNumber: { contains: q, mode: 'insensitive' } },
+          { email: { startsWith: q, mode: 'insensitive' } },
+          { email: { contains: q, mode: 'insensitive' } },
+        ],
+      },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        enrollmentNumber: true,
+        ugNumber: true,
+      },
+      take: 15,
+    });
+  }
+
+  async assignVolunteersBatch(
+    eventId: string,
+    identifiers: string[],
+    currentUser: AuthenticatedUser,
+  ) {
+    await this.verifyEventAdmin(eventId, currentUser);
+
+    const cleaned = Array.from(
+      new Set(identifiers.map((s) => s.trim()).filter(Boolean)),
+    );
+
+    const added: unknown[] = [];
+    const notFound: string[] = [];
+
+    for (const identifier of cleaned) {
+      const targetUser = await this.prisma.user.findFirst({
+        where: {
+          OR: [
+            { enrollmentNumber: { equals: identifier, mode: 'insensitive' } },
+            { ugNumber: { equals: identifier, mode: 'insensitive' } },
+            { email: { equals: identifier, mode: 'insensitive' } },
+          ],
+        },
+      });
+
+      if (!targetUser) {
+        notFound.push(identifier);
+        continue;
+      }
+
+      const existing = await this.prisma.eventVolunteer.findUnique({
+        where: {
+          eventId_userId: {
+            eventId,
+            userId: targetUser.id,
+          },
+        },
+      });
+
+      if (existing) {
+        continue;
+      }
+
+      const created = await this.prisma.eventVolunteer.create({
+        data: {
+          eventId,
+          userId: targetUser.id,
+          assignedById: currentUser.userId,
+        },
+        include: {
+          user: {
+            select: {
+              id: true,
+              fullName: true,
+              email: true,
+              userType: true,
+              role: true,
+            },
+          },
+        },
+      });
+      added.push(created);
+    }
+
+    return { added, notFound };
   }
 
   async listVolunteers(eventId: string, currentUser: AuthenticatedUser) {

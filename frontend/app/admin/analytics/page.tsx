@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Squircle } from "@squircle-js/react";
 import {
   api,
   getApiErrorMessage,
@@ -10,29 +9,7 @@ import {
   type AnalyticsRow,
   type AnalyticsResult,
 } from "@/lib/api-client";
-import {
-  Users,
-  Target,
-  QrCode,
-  Clock,
-  CheckCircle2,
-  XCircle,
-  BarChart3,
-  ChevronDown,
-  Loader2,
-  RefreshCw,
-  UserCheck,
-  Download,
-  Calendar,
-} from "lucide-react";
-
-// ── Same glassCard as /admin/organizations ───────────────────────────────────
-const glassCard = {
-  background: "hsl(0 0% 96% / 0.42)",
-  backdropFilter: "blur(24px) saturate(1.4)",
-  WebkitBackdropFilter: "blur(24px) saturate(1.4)",
-  boxShadow: "0 2px 20px var(--shadow), inset 0 1px 0 hsl(0 0% 100% / 0.6)",
-};
+import { RefreshCw, Download, Search, Clock } from "lucide-react";
 
 type StatusFilter = "ALL" | "PRESENT" | "ABSENT";
 
@@ -40,21 +17,16 @@ export default function AdminAnalyticsPage() {
   const [events, setEvents] = useState<Event[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(true);
   const [selectedEventId, setSelectedEventId] = useState("");
-
-  // Day selector
   const [eventDays, setEventDays] = useState<EventDay[]>([]);
-  const [selectedDayId, setSelectedDayId] = useState<string>(""); // "" = cumulative, "all" = all-days
-
-  // Status filter
+  const [selectedDayId, setSelectedDayId] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
+  const [search, setSearch] = useState("");
 
-  // Analytics result
   const [analyticsResult, setAnalyticsResult] = useState<AnalyticsResult | null>(null);
   const [loadingAnalytics, setLoadingAnalytics] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState("");
 
-  // ── Load events ─────────────────────────────────────────────────────────────
   const loadEvents = useCallback(() => {
     setLoadingEvents(true);
     setError("");
@@ -62,35 +34,27 @@ export default function AdminAnalyticsPage() {
       .mine()
       .then((evs) => {
         setEvents(evs);
-        if (evs.length > 0) setSelectedEventId(evs[0].id);
+        if (evs.length > 0 && !selectedEventId) setSelectedEventId(evs[0].id);
       })
       .catch((e) => setError(getApiErrorMessage(e)))
       .finally(() => setLoadingEvents(false));
-  }, []);
+  }, [selectedEventId]);
 
-  useEffect(() => { loadEvents(); }, [loadEvents]);
+  useEffect(() => {
+    loadEvents();
+  }, [loadEvents]);
 
-  // ── Fetch EventDays when event changes ──────────────────────────────────────
   useEffect(() => {
     if (!selectedEventId) return;
     setEventDays([]);
     setSelectedDayId("");
-    api.events.days.list(selectedEventId)
-      .then((days) => {
-        setEventDays(days);
-        // Auto-select today's day if present
-        if (days.length > 0) {
-          const todayStr = new Date().toISOString().split("T")[0];
-          const today = days.find((d) => d.date.split("T")[0] === todayStr);
-          // If multi-day, default to today; otherwise leave as cumulative
-          if (days.length > 1) setSelectedDayId(today ? today.id : "");
-        }
-      })
+    api.events.days
+      .list(selectedEventId)
+      .then((days) => setEventDays(days))
       .catch(() => setEventDays([]));
   }, [selectedEventId]);
 
-  // ── Fetch analytics whenever event, day, or status changes ─────────────────
-  useEffect(() => {
+  const fetchAnalytics = useCallback(() => {
     if (!selectedEventId) return;
     setLoadingAnalytics(true);
     setError("");
@@ -100,28 +64,43 @@ export default function AdminAnalyticsPage() {
         status: statusFilter,
       })
       .then((res) => setAnalyticsResult(res))
-      .catch((e) => { setError(getApiErrorMessage(e)); setAnalyticsResult(null); })
+      .catch((e) => {
+        setError(getApiErrorMessage(e));
+        setAnalyticsResult(null);
+      })
       .finally(() => setLoadingAnalytics(false));
   }, [selectedEventId, selectedDayId, statusFilter]);
 
-  // ── Derived rows for the table ──────────────────────────────────────────────
+  useEffect(() => {
+    fetchAnalytics();
+  }, [fetchAnalytics]);
+
   const tableRows = useMemo<AnalyticsRow[]>(() => {
     if (!analyticsResult) return [];
     if (analyticsResult.type === "cumulative" || analyticsResult.type === "day") {
       return analyticsResult.rows;
     }
-    // multi_day: flatten all days' rows
     return analyticsResult.days.flatMap((d) => d.rows);
   }, [analyticsResult]);
 
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return tableRows;
+    return tableRows.filter(
+      (r) =>
+        (r.name || "").toLowerCase().includes(q) ||
+        (r.email || "").toLowerCase().includes(q) ||
+        (r.ticketToken || "").toLowerCase().includes(q)
+    );
+  }, [tableRows, search]);
+
   const metrics = useMemo(() => {
-    if (!analyticsResult) return null;
+    if (!analyticsResult) return { totalRegistered: 0, totalPresent: 0, totalAbsent: 0, turnoutRate: 0 };
     if (analyticsResult.type === "multi_day") {
       const totalRegistered = analyticsResult.days.reduce((s, d) => s + d.totalRegistered, 0);
       const totalPresent = analyticsResult.days.reduce((s, d) => s + d.totalPresent, 0);
       const totalAbsent = analyticsResult.days.reduce((s, d) => s + d.totalAbsent, 0);
-      const turnoutRate = totalRegistered > 0
-        ? parseFloat(((totalPresent / totalRegistered) * 100).toFixed(1)) : 0;
+      const turnoutRate = totalRegistered > 0 ? parseFloat(((totalPresent / totalRegistered) * 100).toFixed(1)) : 0;
       return { totalRegistered, totalPresent, totalAbsent, turnoutRate };
     }
     return {
@@ -132,7 +111,44 @@ export default function AdminAnalyticsPage() {
     };
   }, [analyticsResult]);
 
-  // ── Download CSV ────────────────────────────────────────────────────────────
+  // Hourly check-in velocity (8 AM – 5 PM)
+  const hourlyBuckets = useMemo(() => {
+    const hours = [8, 9, 10, 11, 12, 13, 14, 15];
+    const counts = new Map<number, number>(hours.map((h) => [h, 0]));
+    for (const r of tableRows) {
+      if (!r.checkedInAt) continue;
+      const h = new Date(r.checkedInAt).getHours();
+      if (counts.has(h)) counts.set(h, (counts.get(h) || 0) + 1);
+    }
+    const max = Math.max(1, ...Array.from(counts.values()));
+    return hours.map((h) => ({
+      label: h === 12 ? "12 PM" : h > 12 ? `${h - 12} PM` : `${h} AM`,
+      count: counts.get(h) || 0,
+      pct: Math.round(((counts.get(h) || 0) / max) * 100),
+    }));
+  }, [tableRows]);
+
+  // Department breakdown
+  const deptBreakdown = useMemo(() => {
+    const map = new Map<string, number>();
+    let total = 0;
+    for (const r of tableRows) {
+      if (!r.checkedInAt && r.status !== "PRESENT") continue;
+      const extra = r as AnalyticsRow & { customFields?: Record<string, unknown> };
+      const dept = (extra.customFields?.DEPARTMENT || extra.customFields?.department || "General") as string;
+      map.set(dept, (map.get(dept) || 0) + 1);
+      total++;
+    }
+    return Array.from(map.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+      .map(([name, count]) => ({
+        name,
+        count,
+        pct: total > 0 ? Math.round((count / total) * 100) : 0,
+      }));
+  }, [tableRows]);
+
   const handleDownload = async () => {
     if (!selectedEventId) return;
     setDownloading(true);
@@ -144,7 +160,7 @@ export default function AdminAnalyticsPage() {
       await api.admin.export.download(
         selectedEventId,
         { dayId: selectedDayId || undefined, status: statusFilter },
-        filename,
+        filename
       );
     } catch (e) {
       setError(getApiErrorMessage(e));
@@ -157,370 +173,300 @@ export default function AdminAnalyticsPage() {
   const selectedEvent = events.find((e) => e.id === selectedEventId);
 
   return (
-    <div>
-      {/* ── Page header ──────────────────────────────────────────────────────── */}
-      <div className="mb-8">
-        <p className="text-[0.72rem] uppercase tracking-[0.16em] text-[var(--col-dim)] font-[family-name:var(--font-mono)] mb-2">
-          Admin View
-        </p>
-        <h1 className="text-[clamp(1.5rem,3vw,2rem)] font-bold tracking-[-0.03em] leading-[1.1] text-[var(--col-primary)] font-[family-name:var(--font-display)]">
-          Analytics
-          <span className="text-[var(--accent)] font-[family-name:var(--font-cursive)] font-normal text-[0.7em]">
-            {" "}.
-          </span>
-        </h1>
-        <p className="mt-2 text-[0.84rem] text-[var(--col-secondary)] font-[family-name:var(--font-ui)]">
-          Real-time attendance analytics and CSV exports — filter by day and status.
-        </p>
-      </div>
-
-      {/* ── Stat cards ───────────────────────────────────────────────────────── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 w-full max-w-full mb-8">
-        {[
-          { label: "Registered", value: metrics?.totalRegistered ?? 0, Icon: Users, color: "var(--accent)" },
-          { label: "Present", value: metrics?.totalPresent ?? 0, Icon: CheckCircle2, color: "hsl(142 50% 40%)" },
-          { label: "Absent", value: metrics?.totalAbsent ?? 0, Icon: XCircle, color: "#F87171" },
-          { label: "Turnout Rate", value: metrics ? `${metrics.turnoutRate}%` : "—", Icon: Target, color: "hsl(38 90% 50%)" },
-        ].map((stat) => (
-          <Squircle key={stat.label} cornerRadius={22} cornerSmoothing={1} className="p-5" style={glassCard}>
-            <div className="flex items-start justify-between mb-3">
-              <div className="w-9 h-9 rounded-full border flex items-center justify-center" style={{ borderColor: stat.color }}>
-                <stat.Icon className="w-[15px] h-[15px]" style={{ color: stat.color }} strokeWidth={1.5} />
-              </div>
-            </div>
-            <p className="text-[1.8rem] font-semibold tracking-[-0.03em] leading-none text-[var(--col-primary)] font-[family-name:var(--font-mono)] tabular-nums">
-              {loading ? "—" : stat.value}
+    <div className="space-y-6 font-[family-name:var(--font-ui)] text-[#1C1917]">
+      {/* Header Row */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#78716C] font-[family-name:var(--font-mono)]">
+            ADMIN VIEW
+          </p>
+          <h1 className="mt-1 text-[30px] sm:text-[34px] font-extrabold tracking-tight leading-tight text-[#1C1917] font-[family-name:var(--font-display)]">
+            Analytics<span className="text-[#C2592B]">.</span>
+          </h1>
+          {selectedEvent && (
+            <p className="mt-0.5 text-[16px] font-bold text-[#C2592B]">
+              {selectedEvent.title}
             </p>
-            <p className="text-[0.68rem] text-[var(--col-dim)] font-[family-name:var(--font-mono)] mt-1.5 uppercase tracking-[0.1em]">
-              {stat.label}
-            </p>
-          </Squircle>
-        ))}
-      </div>
-
-      {/* ── Controls row: event selector + day selector + status filters + download ── */}
-      <div className="flex flex-col gap-3 mb-5">
-        {/* Row 1: Event + refresh */}
-        <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
-          <div className="flex-1 min-w-0">
-            {selectedEvent && (
-              <p className="text-[0.88rem] font-bold text-[var(--col-primary)] font-[family-name:var(--font-display)] truncate">
-                {selectedEvent.title}
-              </p>
-            )}
-          </div>
-
-          {!loadingEvents && events.length > 0 && (
-            <div className="relative flex-shrink-0">
-              <select
-                value={selectedEventId}
-                onChange={(e) => { setSelectedEventId(e.target.value); setAnalyticsResult(null); }}
-                className="appearance-none w-full pl-4 pr-10 py-2.5 text-[0.84rem] outline-none font-[family-name:var(--font-ui)] cursor-pointer"
-                style={{
-                  background: "hsl(0 0% 100% / 0.5)",
-                  border: "1px solid hsl(0 0% 85% / 0.5)",
-                  borderRadius: "14px",
-                  color: "var(--col-primary)",
-                  minWidth: 220,
-                }}
-              >
-                {events.map((ev) => (
-                  <option key={ev.id} value={ev.id}>{ev.title}</option>
-                ))}
-              </select>
-              <ChevronDown className="w-4 h-4 text-[var(--col-dim)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            </div>
           )}
-
-          <button
-            onClick={loadEvents}
-            disabled={loading}
-            className="flex items-center gap-1.5 text-[0.72rem] font-medium px-4 py-2.5 transition-all font-[family-name:var(--font-ui)] cursor-pointer flex-shrink-0"
-            style={{
-              borderRadius: "14px",
-              background: "hsl(0 0% 100% / 0.5)",
-              border: "1px solid hsl(0 0% 85% / 0.5)",
-              color: "var(--col-secondary)",
-            }}
-          >
-            <RefreshCw className={"w-3.5 h-3.5" + (loading ? " animate-spin" : "")} />
-            Refresh
-          </button>
+          <p className="mt-1 text-[13px] text-[#78716C]">
+            Real-time attendance analytics and CSV exports.
+          </p>
         </div>
 
-        {/* Row 2: Status filters (left) + Day selector + Download (right) */}
-        <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
-          {/* Status filter pills */}
+        <div className="flex flex-col items-end gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={selectedEventId}
+              onChange={(e) => setSelectedEventId(e.target.value)}
+              className="rounded-xl border border-[#E7E2DA] bg-white px-3.5 py-2 text-[13px] font-medium text-[#1C1917] outline-none focus:border-[#C2592B] cursor-pointer"
+            >
+              {events.map((ev) => (
+                <option key={ev.id} value={ev.id}>
+                  {ev.title}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={selectedDayId}
+              onChange={(e) => setSelectedDayId(e.target.value)}
+              className="rounded-xl border border-[#E7E2DA] bg-white px-3.5 py-2 text-[13px] font-medium text-[#1C1917] outline-none focus:border-[#C2592B] cursor-pointer"
+            >
+              <option value="">All Days (Master Summary)</option>
+              {eventDays.map((d) => (
+                <option key={d.id} value={d.id}>
+                  Day {d.dayNumber} {d.title ? `— ${d.title}` : ""}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={fetchAnalytics}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E7E2DA] bg-white px-3.5 py-2 text-[13px] font-medium text-[#1C1917] hover:bg-[#F5F0E8] transition-colors cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={handleDownload}
+              disabled={downloading || !selectedEventId}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#141413] px-4 py-2 text-[13px] font-semibold text-white hover:opacity-90 disabled:opacity-50 transition-opacity cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {downloading ? "Exporting..." : "Download CSV"}
+            </button>
+            <span className="text-[11px] text-[#78716C]">
+              Includes full attendee details, custom fields, summary &amp; volunteer totals.
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-700">
+          {error}
+        </div>
+      )}
+
+      {/* 4-Card KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="rounded-2xl border border-[#E7E2DA] bg-white p-5">
+          <p className="text-[28px] font-extrabold tracking-tight text-[#1C1917]">
+            {loading ? "—" : metrics.totalRegistered}
+          </p>
+          <p className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-[#78716C] font-[family-name:var(--font-mono)]">
+            REGISTERED
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#E7E2DA] bg-white p-5">
+          <p className="text-[28px] font-extrabold tracking-tight text-[#1C1917]">
+            {loading ? "—" : metrics.totalPresent}
+          </p>
+          <p className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-[#78716C] font-[family-name:var(--font-mono)]">
+            PRESENT
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#E7E2DA] bg-white p-5">
+          <p className="text-[28px] font-extrabold tracking-tight text-[#1C1917]">
+            {loading ? "—" : metrics.totalAbsent}
+          </p>
+          <p className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-[#78716C] font-[family-name:var(--font-mono)]">
+            ABSENT
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#E7E2DA] bg-white p-5">
+          <p className="text-[28px] font-extrabold tracking-tight text-[#C2592B]">
+            {loading ? "—" : `${metrics.turnoutRate}%`}
+          </p>
+          <p className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-[#78716C] font-[family-name:var(--font-mono)]">
+            TURNOUT RATE
+          </p>
+        </div>
+      </div>
+
+      {/* 2-Column Charts Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-7 rounded-2xl border border-[#E7E2DA] bg-white p-6 space-y-5">
+          <div>
+            <h2 className="text-[16px] font-bold text-[#1C1917]">Check-in Velocity &amp; Hourly Turnout</h2>
+            <p className="text-[12px] text-[#78716C] mt-0.5">Live hourly check-in distribution</p>
+          </div>
+          <div className="flex items-end justify-between gap-2 h-40 pt-4">
+            {hourlyBuckets.map((b, i) => (
+              <div key={b.label} className="flex-1 flex flex-col items-center gap-2 h-full justify-end">
+                <div
+                  className="w-full max-w-[34px] rounded-t-lg transition-all"
+                  style={{
+                    height: `${Math.max(10, b.pct)}%`,
+                    backgroundColor: b.count > 0 ? (i % 2 === 0 ? "#EA580C" : "#C2592B") : "#F5F0E8",
+                  }}
+                  title={`${b.label}: ${b.count} check-ins`}
+                />
+                <span className="text-[10px] text-[#78716C] font-[family-name:var(--font-mono)]">{b.label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="lg:col-span-5 rounded-2xl border border-[#E7E2DA] bg-white p-6 space-y-4">
+          <div>
+            <h2 className="text-[16px] font-bold text-[#1C1917]">Audience Breakdown by Department</h2>
+            <p className="text-[12px] text-[#78716C] mt-0.5">Verified student check-ins</p>
+          </div>
+          {deptBreakdown.length === 0 ? (
+            <p className="text-[13px] text-[#78716C] py-8 text-center">No check-ins recorded yet.</p>
+          ) : (
+            <div className="space-y-3.5">
+              {deptBreakdown.map((d, idx) => (
+                <div key={d.name} className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[12px]">
+                    <span className="font-semibold text-[#1C1917] truncate">{d.name}</span>
+                    <span className="text-[#78716C] font-[family-name:var(--font-mono)]">
+                      {d.count} ({d.pct}%)
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-[#F5F0E8] overflow-hidden">
+                    <div
+                      className="h-full rounded-full"
+                      style={{
+                        width: `${Math.max(6, d.pct)}%`,
+                        backgroundColor: idx === 0 ? "#141413" : idx === 1 ? "#EA580C" : idx === 2 ? "#C2592B" : "#A8A29E",
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Attendance Rate Progress Bar */}
+      <div className="rounded-2xl border border-[#E7E2DA] bg-white p-5 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#78716C] font-[family-name:var(--font-mono)]">
+            ATTENDANCE RATE
+          </span>
+          <span className="text-[13px] font-bold text-[#1C1917]">{metrics.turnoutRate}%</span>
+        </div>
+        <div className="h-2.5 w-full rounded-full bg-[#F5F0E8] overflow-hidden">
           <div
-            className="flex gap-1 p-1 rounded-[14px] flex-shrink-0"
-            style={{
-              background: "hsl(0 0% 100% / 0.45)",
-              border: "1px solid hsl(0 0% 85% / 0.5)",
-            }}
-          >
-            {(["ALL", "PRESENT", "ABSENT"] as StatusFilter[]).map((s) => {
-              const isActive = statusFilter === s;
-              const colors: Record<StatusFilter, { bg: string; text: string }> = {
-                ALL: { bg: "var(--col-primary)", text: "var(--bg)" },
-                PRESENT: { bg: "hsl(142 50% 40%)", text: "#fff" },
-                ABSENT: { bg: "#EF4444", text: "#fff" },
-              };
+            className="h-full rounded-full bg-[#C2592B] transition-all"
+            style={{ width: `${Math.min(100, Math.max(0, metrics.turnoutRate))}%` }}
+          />
+        </div>
+        <div className="flex items-center justify-between text-[10px] text-[#78716C] font-[family-name:var(--font-mono)]">
+          <span>0%</span>
+          <span>100%</span>
+        </div>
+      </div>
+
+      {/* Attendee List Card */}
+      <div className="rounded-2xl border border-[#E7E2DA] bg-white p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {(["ALL", "PRESENT", "ABSENT"] as StatusFilter[]).map((st) => {
+              const active = statusFilter === st;
+              const label =
+                st === "ALL"
+                  ? `All (${metrics.totalRegistered})`
+                  : st === "PRESENT"
+                    ? `Present (${metrics.totalPresent})`
+                    : `Absent (${metrics.totalAbsent})`;
               return (
                 <button
-                  key={s}
-                  onClick={() => setStatusFilter(s)}
-                  className="text-[0.72rem] font-semibold px-4 py-2 transition-all duration-200 font-[family-name:var(--font-ui)] cursor-pointer"
-                  style={{
-                    borderRadius: "10px",
-                    background: isActive ? colors[s].bg : "transparent",
-                    color: isActive ? colors[s].text : "var(--col-secondary)",
-                  }}
+                  key={st}
+                  type="button"
+                  onClick={() => setStatusFilter(st)}
+                  className={`rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition-colors cursor-pointer ${active
+                      ? "bg-[#141413] text-white"
+                      : "border border-[#E7E2DA] bg-[#FAF8F5] text-[#57534E] hover:text-[#1C1917]"
+                    }`}
                 >
-                  {s === "ALL" ? "All" : s === "PRESENT" ? "Present" : "Absent"}
+                  {label}
                 </button>
               );
             })}
           </div>
 
-          <div className="flex gap-2 items-center flex-wrap">
-            {/* Day selector (only shown when event has days) */}
-            {eventDays.length > 0 && (
-              <div className="relative flex-shrink-0">
-                <Calendar className="w-3.5 h-3.5 text-[var(--col-dim)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <select
-                  value={selectedDayId}
-                  onChange={(e) => setSelectedDayId(e.target.value)}
-                  className="appearance-none pl-8 pr-9 py-2.5 text-[0.82rem] font-semibold outline-none cursor-pointer font-[family-name:var(--font-display)]"
-                  style={{
-                    background: "hsl(0 0% 100% / 0.5)",
-                    border: "1px solid hsl(0 0% 85% / 0.5)",
-                    borderRadius: "14px",
-                    color: "var(--col-primary)",
-                    minWidth: 200,
-                  }}
-                >
-                  <option value="">All Days (Master Summary)</option>
-                  <option value="all">All Days (Multi-Tab Export)</option>
-                  {eventDays.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.title ?? `Day ${d.dayNumber}`} — {new Date(`${d.date.split("T")[0]}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="w-4 h-4 text-[var(--col-dim)] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
-            )}
-
-            {/* Download CSV */}
-            <button
-              onClick={handleDownload}
-              disabled={downloading || loading || !selectedEventId}
-              className="flex items-center gap-1.5 text-[0.76rem] font-bold px-4 py-2.5 transition-all font-[family-name:var(--font-display)] cursor-pointer flex-shrink-0"
-              style={{
-                borderRadius: "14px",
-                background: downloading ? "hsl(0 0% 90%)" : "var(--col-primary)",
-                color: downloading ? "var(--col-dim)" : "var(--bg)",
-                opacity: !selectedEventId ? 0.5 : 1,
-              }}
-            >
-              {downloading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
-              )}
-              {downloading ? "Exporting…" : "Download Excel"}
-            </button>
+          <div className="relative w-full sm:w-72">
+            <Search className="w-3.5 h-3.5 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search name, email, or ID..."
+              className="w-full rounded-xl border border-[#E7E2DA] bg-[#FAF8F5] pl-8 pr-3 py-2 text-[12px] text-[#1C1917] placeholder:text-[#78716C] outline-none focus:border-[#C2592B]"
+            />
           </div>
         </div>
-      </div>
 
-      {/* ── Error ─────────────────────────────────────────────────────────────── */}
-      {error && !loading && (
-        <div
-          className="p-4 rounded-[14px] text-[0.84rem] mb-4"
-          style={{
-            background: "hsl(0 60% 50% / 0.08)",
-            border: "1px solid hsl(0 60% 50% / 0.2)",
-            color: "hsl(0 60% 45%)",
-          }}
-        >
-          {error}
-        </div>
-      )}
-
-      {/* ── Loading ───────────────────────────────────────────────────────────── */}
-      {loading && (
-        <div className="flex items-center justify-center py-20">
-          <Loader2 className="w-6 h-6 animate-spin text-[var(--accent)]" />
-        </div>
-      )}
-
-      {/* ── No events ─────────────────────────────────────────────────────────── */}
-      {!loading && events.length === 0 && !error && (
-        <Squircle cornerRadius={24} cornerSmoothing={1} className="py-16 flex flex-col items-center justify-center" style={glassCard}>
-          <BarChart3 className="w-8 h-8 mb-3 opacity-40" style={{ color: "var(--accent)" }} />
-          <p className="text-[0.92rem] font-medium text-[var(--col-primary)] font-[family-name:var(--font-display)] mb-1">No events found</p>
-          <p className="text-[0.78rem] text-[var(--col-secondary)] font-[family-name:var(--font-ui)]">
-            Create an event to see attendance analytics here.
-          </p>
-        </Squircle>
-      )}
-
-      {/* ── Main analytics content ────────────────────────────────────────────── */}
-      {!loading && analyticsResult && (
-        <div className="space-y-4">
-          {/* Turnout bar */}
-          {metrics && (
-            <Squircle cornerRadius={22} cornerSmoothing={1} className="p-5" style={glassCard}>
-              <div className="flex items-center justify-between mb-3">
-                <p className="text-[0.72rem] uppercase tracking-[0.16em] text-[var(--col-dim)] font-[family-name:var(--font-mono)]">
-                  Attendance Rate
-                </p>
-                <p className="text-[0.84rem] font-semibold text-[var(--col-primary)] font-[family-name:var(--font-mono)] tabular-nums">
-                  {metrics.turnoutRate}%
-                </p>
-              </div>
-              <div className="h-2 rounded-full bg-[hsl(0_0%_85%_/_0.35)] overflow-hidden">
+        {loading ? (
+          <div className="py-10 text-center text-[13px] text-[#78716C]">Loading attendee records...</div>
+        ) : filteredRows.length === 0 ? (
+          <div className="py-10 text-center text-[13px] text-[#78716C]">No attendee records match your filter.</div>
+        ) : (
+          <div className="divide-y divide-[#E7E2DA]">
+            {filteredRows.map((row, idx) => {
+              const isPresent = Boolean(row.checkedInAt || row.status === "PRESENT");
+              const timeStr = row.checkedInAt
+                ? new Date(row.checkedInAt).toLocaleTimeString("en-US", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  hour12: true,
+                })
+                : null;
+              return (
                 <div
-                  className="h-full rounded-full transition-all duration-700"
-                  style={{
-                    width: `${metrics.turnoutRate}%`,
-                    background:
-                      metrics.turnoutRate >= 80
-                        ? "hsl(142 60% 40%)"
-                        : metrics.turnoutRate >= 50
-                          ? "hsl(38 90% 50%)"
-                          : "var(--accent)",
-                  }}
-                />
-              </div>
-              <div className="flex justify-between mt-1.5">
-                <span className="text-[0.6rem] text-[var(--col-dim)] font-[family-name:var(--font-mono)]">0%</span>
-                <span className="text-[0.6rem] text-[var(--col-dim)] font-[family-name:var(--font-mono)]">100%</span>
-              </div>
-            </Squircle>
-          )}
-
-          {/* Multi-day section headers (when type = multi_day, show per-day sub-headers) */}
-          {analyticsResult.type === "multi_day" && (
-            <div className="flex gap-2 flex-wrap">
-              {analyticsResult.days.map((d) => (
-                <Squircle
-                  key={d.dayId}
-                  cornerRadius={14}
-                  cornerSmoothing={1}
-                  className="px-4 py-2.5 flex items-center gap-3"
-                  style={{ ...glassCard, boxShadow: "none", border: "1px solid hsl(0 0% 85% / 0.4)" }}
+                  key={row.ticketToken || `${row.email}-${idx}`}
+                  className="py-3.5 flex flex-wrap items-center justify-between gap-3"
                 >
-                  <div>
-                    <p className="text-[0.7rem] font-bold text-[var(--col-dim)] uppercase font-[family-name:var(--font-mono)]">{d.dayTitle}</p>
-                    <p className="text-[0.78rem] font-semibold text-[var(--col-primary)] font-[family-name:var(--font-mono)]">
-                      {d.totalPresent}/{d.totalRegistered} present
-                      <span className="text-[0.64rem] text-[var(--col-secondary)] ml-1">({d.turnoutRate}%)</span>
-                    </p>
-                  </div>
-                </Squircle>
-              ))}
-            </div>
-          )}
-
-          {/* Attendee rows */}
-          <div className="w-full overflow-x-auto">
-            <div className="space-y-3 min-w-[300px]">
-              {tableRows.length === 0 ? (
-                <Squircle cornerRadius={24} cornerSmoothing={1} className="py-16 flex flex-col items-center justify-center" style={glassCard}>
-                  <CheckCircle2 className="w-8 h-8 mb-3 opacity-30" style={{ color: "hsl(142 50% 40%)" }} />
-                  <p className="text-[0.92rem] font-medium text-[var(--col-primary)] font-[family-name:var(--font-display)] mb-1">No records</p>
-                  <p className="text-[0.78rem] text-[var(--col-secondary)] font-[family-name:var(--font-ui)]">
-                    No attendees match the current filters.
-                  </p>
-                </Squircle>
-              ) : (
-                tableRows.map((row, i) => {
-                  const isPresent = row.status === "PRESENT";
-                  return (
+                  <div className="flex items-center gap-3 min-w-0">
                     <div
-                      key={i}
-                      style={{
-                        ...glassCard,
-                        borderRadius: "18px",
-                        border: `1px solid ${isPresent ? "hsl(142 50% 45% / 0.2)" : "hsl(0 0% 80% / 0.25)"}`,
-                        overflow: "hidden",
-                      }}
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center text-[13px] font-bold flex-shrink-0 ${isPresent ? "bg-[#141413] text-white" : "bg-[#E7E5E4] text-[#57534E]"
+                        }`}
                     >
-                      <div className="flex items-center gap-4 p-4">
-                        {/* Avatar */}
-                        <div
-                          className="w-10 h-10 rounded-xl flex-shrink-0 flex items-center justify-center text-white text-[0.62rem] font-bold font-[family-name:var(--font-display)]"
-                          style={{
-                            background: isPresent
-                              ? "linear-gradient(135deg, hsl(142 50% 40%), hsl(142 60% 50%))"
-                              : "linear-gradient(135deg, hsl(0 0% 55%), hsl(0 0% 65%))",
-                          }}
-                        >
-                          {row.name.split(" ").map((n) => n[0]).join("").slice(0, 2).toUpperCase()}
-                        </div>
-
-                        {/* Name + email */}
-                        <div className="flex-1 min-w-0">
-                          <p className="text-[0.88rem] font-bold text-[var(--col-primary)] font-[family-name:var(--font-display)] truncate">
-                            {row.name}
-                          </p>
-                          <p className="text-[0.72rem] text-[var(--col-secondary)] font-[family-name:var(--font-ui)] truncate">
-                            {row.email}
-                          </p>
-                        </div>
-
-                        {/* Right metadata */}
-                        <div className="hidden sm:flex items-center gap-5 text-[var(--col-primary)] font-[family-name:var(--font-mono)]">
-                          {isPresent && row.checkedInAt ? (
-                            <span className="flex items-center gap-1.5 text-[0.9rem] font-bold tabular-nums">
-                              <Clock className="w-4 h-4" />
-                              {new Date(row.checkedInAt).toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" })}
-                            </span>
-                          ) : row.ticketToken ? (
-                            <span className="flex items-center gap-1 text-[0.64rem] text-[var(--col-dim)]">
-                              <QrCode className="w-3 h-3" />
-                              {row.ticketToken.slice(-8)}
-                            </span>
-                          ) : null}
-                        </div>
-
-                        {/* Scanned By badge (present only) */}
-                        {isPresent && (
-                          <span
-                            className="flex-shrink-0 hidden sm:flex items-center gap-1 text-[0.58rem] font-medium px-2 py-1 rounded-full font-[family-name:var(--font-mono)] max-w-[140px]"
-                            style={{
-                              background: "hsl(0 0% 0% / 0.05)",
-                              color: "var(--col-secondary)",
-                              border: "1px solid hsl(0 0% 80% / 0.4)",
-                            }}
-                            title={`Scanned by ${row.checkedInBy ?? "Event Admin"}`}
-                          >
-                            <UserCheck className="w-3 h-3 flex-shrink-0" strokeWidth={1.6} />
-                            <span className="truncate">{row.checkedInBy ?? "Event Admin"}</span>
-                          </span>
-                        )}
-
-                        {/* Status badge */}
-                        <span
-                          className="flex-shrink-0 text-[0.5rem] font-bold uppercase tracking-widest px-1.5 py-0.5 rounded-full font-[family-name:var(--font-mono)]"
-                          style={{
-                            background: isPresent ? "hsl(142 50% 45% / 0.1)" : "hsl(0 0% 0% / 0.06)",
-                            color: isPresent ? "hsl(142 50% 35%)" : "var(--col-secondary)",
-                          }}
-                        >
-                          {isPresent ? "Checked In" : "Not Arrived"}
+                      {(row.name || "A").slice(0, 1).toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-[14px] font-bold text-[#1C1917] truncate">{row.name}</p>
+                        <span className="rounded-full bg-[#F5F0E8] px-2 py-0.5 text-[11px] font-medium text-[#57534E]">
+                          {(row as AnalyticsRow & { scanCount?: number }).scanCount ?? (isPresent ? 1 : 0)} scan(s)
                         </span>
                       </div>
+                      <p className="text-[12px] text-[#78716C] truncate">{row.email}</p>
                     </div>
-                  );
-                })
-              )}
-            </div>
+                  </div>
+
+                  <div className="flex items-center gap-3 flex-shrink-0">
+                    <span className="text-[12px] text-[#78716C] inline-flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5" />
+                      {timeStr ? `${timeStr}${row.checkedInBy ? ` · ${row.checkedInBy}` : ""}` : "Not checked in"}
+                    </span>
+                    <span
+                      className="rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider"
+                      style={{
+                        backgroundColor: isPresent ? "#FFEDD5" : "#E7E5E4",
+                        color: isPresent ? "#C2410C" : "#57534E",
+                      }}
+                    >
+                      {isPresent ? "CHECKED IN" : "ABSENT"}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

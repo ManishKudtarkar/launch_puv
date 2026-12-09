@@ -3,6 +3,7 @@ import {
   IsOptional,
   IsString,
   IsUrl,
+  Matches,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -21,7 +22,10 @@ export class UpdateSponsorDto {
     example: 'https://example.com/google-logo.png',
   })
   @IsOptional()
-  @IsUrl()
+  @IsString()
+  @Matches(/^(https?:\/\/.+|data:image\/.+;base64,.+)$/, {
+    message: 'logoUrl must be a valid URL or a base64 image data URI',
+  })
   logoUrl?: string;
 
   @ApiPropertyOptional({

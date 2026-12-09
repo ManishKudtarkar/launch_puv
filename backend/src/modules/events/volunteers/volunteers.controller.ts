@@ -6,6 +6,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
@@ -21,6 +22,28 @@ import { CreateVolunteerDto } from './dto/create-volunteer.dto';
 @Controller()
 export class VolunteersController {
   constructor(private readonly volunteersService: VolunteersService) {}
+
+  @Get('events/:id/volunteers/search')
+  searchVolunteers(
+    @Param('id', new ParseUUIDPipe()) eventId: string,
+    @Query('q') q: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.volunteersService.searchStudents(eventId, q || '', user);
+  }
+
+  @Post('events/:id/volunteers/batch')
+  assignVolunteersBatch(
+    @Param('id', new ParseUUIDPipe()) eventId: string,
+    @Body() body: { identifiers: string[] },
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.volunteersService.assignVolunteersBatch(
+      eventId,
+      Array.isArray(body?.identifiers) ? body.identifiers : [],
+      user,
+    );
+  }
 
   @Post('events/:id/volunteers')
   assignVolunteer(

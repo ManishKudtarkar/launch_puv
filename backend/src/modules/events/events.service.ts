@@ -32,14 +32,14 @@ const addDays = (d: Date, n: number): Date => {
 const differenceInCalendarDays = (laterDate: Date, earlierDate: Date): number =>
   Math.round(
     (startOfDay(laterDate).getTime() - startOfDay(earlierDate).getTime()) /
-      86_400_000,
+    86_400_000,
   );
 
 // -------------------------------------------------------------------------
 
 @Injectable()
 export class EventsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) { }
 
   // =========================================================
   // HELPERS
@@ -55,7 +55,7 @@ export class EventsService {
     startDate: Date,
     endDate: Date,
     dayLabels?: EventDayLabelDto[],
-  ): { dayNumber: number; date: Date; title?: string; isAttendanceActive: boolean }[] {
+  ): { dayNumber: number; date: Date; title?: string; isAttendanceActive: boolean; startTime?: Date; endTime?: Date; venue?: string; capacity?: number; meetingLink?: string }[] {
     const totalDays = differenceInCalendarDays(endDate, startDate) + 1;
 
     if (totalDays < 1) {
@@ -81,6 +81,11 @@ export class EventsService {
         date,
         title: label?.title ?? `Day ${dayNumber}`,
         isAttendanceActive: true,
+        startTime: label?.startTime ? new Date(label.startTime) : undefined,
+        endTime: label?.endTime ? new Date(label.endTime) : undefined,
+        venue: label?.venue,
+        capacity: label?.capacity,
+        meetingLink: label?.meetingLink,
       };
     });
   }
@@ -172,7 +177,7 @@ export class EventsService {
 
     // ── Multi-day computation ──────────────────────────────
     const startDate = startOfDay(new Date(createEventDto.startDate));
-    const endDate   = startOfDay(new Date(createEventDto.endDate));
+    const endDate = startOfDay(new Date(createEventDto.endDate));
     const totalDays = differenceInCalendarDays(endDate, startDate) + 1;
 
     if (totalDays < 1) {
@@ -180,7 +185,7 @@ export class EventsService {
     }
 
     const isMultiDay = totalDays > 1;
-    const eventDays  = this.buildEventDays(startDate, endDate, createEventDto.dayLabels);
+    const eventDays = this.buildEventDays(startDate, endDate, createEventDto.dayLabels);
 
     // ── Persist inside a single transaction ───────────────
     return this.prisma.$transaction(async (tx) => {
@@ -189,7 +194,7 @@ export class EventsService {
           title: createEventDto.title,
           slug,
           description: createEventDto.description,
-          bannerUrl:   createEventDto.bannerUrl,
+          bannerUrl: createEventDto.bannerUrl,
 
           eventDate: new Date(createEventDto.eventDate),
           startDate,
@@ -207,19 +212,35 @@ export class EventsService {
 
           venue: createEventDto.venue,
 
+          eventMode: createEventDto.eventMode ?? 'IN_PERSON',
+          coordinatorName: createEventDto.coordinatorName,
+          coordinatorEmail: createEventDto.coordinatorEmail,
+          coordinatorPhone: createEventDto.coordinatorPhone,
+          capacity: createEventDto.capacity,
+          basicRules: createEventDto.basicRules,
+          meetingLink: createEventDto.meetingLink,
+          buildingName: createEventDto.buildingName,
+          registrationDeadline: createEventDto.registrationDeadline ? new Date(createEventDto.registrationDeadline) : undefined,
+          maxScansPerTicket: createEventDto.maxScansPerTicket ?? 1,
+
           createdById: user.userId,
           communityId: createEventDto.communityId,
-          clubId:      createEventDto.clubId,
+          clubId: createEventDto.clubId,
         },
       });
 
       // Create one EventDay row per calendar day
       await tx.eventDay.createMany({
         data: eventDays.map((d) => ({
-          eventId:            event.id,
-          dayNumber:          d.dayNumber,
-          date:               d.date,
-          title:              d.title,
+          eventId: event.id,
+          dayNumber: d.dayNumber,
+          date: d.date,
+          title: d.title,
+          startTime: d.startTime,
+          endTime: d.endTime,
+          venue: d.venue,
+          capacity: d.capacity,
+          meetingLink: d.meetingLink,
           isAttendanceActive: d.isAttendanceActive,
         })),
       });
@@ -239,7 +260,7 @@ export class EventsService {
   // =========================================================
 
   async getPublishedEvents() {
-    return this.prisma.event.findMany({
+    const events = await this.prisma.event.findMany({
       where: {
         status: 'PUBLISHED',
       },
@@ -247,11 +268,24 @@ export class EventsService {
         community: { select: { id: true, name: true, slug: true } },
         club: { select: { id: true, name: true, slug: true } },
         days: { orderBy: { dayNumber: 'asc' }, select: { id: true, dayNumber: true, date: true, title: true, isAttendanceActive: true } },
+        _count: { select: { registrations: { where: { status: 'ACTIVE' } } } },
       },
       orderBy: {
         createdAt: 'desc',
       },
     });
+
+    return events.map((ev) => ({
+      ...ev,
+      ...this.formatSeatAvailability(
+        ev.id,
+        ev.capacity,
+        ev._count.registrations,
+        ev.registrationDeadline,
+        ev.endDate,
+        ev.endTime,
+      ),
+    }));
   }
 
   // =========================================================
@@ -271,6 +305,7 @@ export class EventsService {
         club: { select: { id: true, name: true, slug: true } },
         days: { orderBy: { dayNumber: 'asc' } },
         agendaItems: { orderBy: { displayOrder: 'asc' } },
+        _count: { select: { registrations: { where: { status: 'ACTIVE' } } } },
       },
     });
 
@@ -278,7 +313,17 @@ export class EventsService {
       throw new NotFoundException('Event not found');
     }
 
-    return event;
+    return {
+      ...event,
+      ...this.formatSeatAvailability(
+        event.id,
+        event.capacity,
+        event._count.registrations,
+        event.registrationDeadline,
+        event.endDate,
+        event.endTime,
+      ),
+    };
   }
 
   // =========================================================
@@ -371,10 +416,10 @@ export class EventsService {
 
     // ── Recompute multi-day fields when dates are supplied ──
     const rawStart = updateEventDto.startDate ?? event.startDate.toISOString();
-    const rawEnd   = updateEventDto.endDate   ?? event.endDate.toISOString();
+    const rawEnd = updateEventDto.endDate ?? event.endDate.toISOString();
 
     const startDate = startOfDay(new Date(rawStart));
-    const endDate   = startOfDay(new Date(rawEnd));
+    const endDate = startOfDay(new Date(rawEnd));
     const totalDays = differenceInCalendarDays(endDate, startDate) + 1;
 
     if (totalDays < 1) {
@@ -384,16 +429,16 @@ export class EventsService {
     const isMultiDay = totalDays > 1;
     const datesChanged =
       updateEventDto.startDate !== undefined ||
-      updateEventDto.endDate   !== undefined;
+      updateEventDto.endDate !== undefined;
 
     return this.prisma.$transaction(async (tx) => {
       // Update the core event
       const updatedEvent = await tx.event.update({
         where: { id },
         data: {
-          title:       updateEventDto.title,
+          title: updateEventDto.title,
           description: updateEventDto.description,
-          bannerUrl:   updateEventDto.bannerUrl,
+          bannerUrl: updateEventDto.bannerUrl,
 
           eventDate: updateEventDto.eventDate
             ? new Date(updateEventDto.eventDate)
@@ -413,6 +458,16 @@ export class EventsService {
             : undefined,
 
           venue: updateEventDto.venue,
+          eventMode: updateEventDto.eventMode,
+          capacity: updateEventDto.capacity,
+          basicRules: updateEventDto.basicRules,
+          meetingLink: updateEventDto.meetingLink,
+          buildingName: updateEventDto.buildingName,
+          registrationDeadline: updateEventDto.registrationDeadline ? new Date(updateEventDto.registrationDeadline) : undefined,
+          maxScansPerTicket: updateEventDto.maxScansPerTicket,
+          coordinatorName: updateEventDto.coordinatorName,
+          coordinatorEmail: updateEventDto.coordinatorEmail,
+          coordinatorPhone: updateEventDto.coordinatorPhone,
         },
       });
 
@@ -430,10 +485,15 @@ export class EventsService {
         // Re-create fresh days
         await tx.eventDay.createMany({
           data: eventDays.map((d) => ({
-            eventId:            id,
-            dayNumber:          d.dayNumber,
-            date:               d.date,
-            title:              d.title,
+            eventId: id,
+            dayNumber: d.dayNumber,
+            date: d.date,
+            title: d.title,
+            startTime: d.startTime,
+            endTime: d.endTime,
+            venue: d.venue,
+            capacity: d.capacity,
+            meetingLink: d.meetingLink,
             isAttendanceActive: d.isAttendanceActive,
           })),
         });
@@ -716,9 +776,26 @@ export class EventsService {
         description: event.description,
         bannerUrl: event.bannerUrl,
         eventDate: event.eventDate,
+        startDate: event.startDate,
+        endDate: event.endDate,
+        totalDays: event.totalDays,
+        isMultiDay: event.isMultiDay,
         startTime: event.startTime,
         endTime: event.endTime,
         venue: event.venue,
+        communityId: event.communityId,
+        clubId: event.clubId,
+        capacity: event.capacity,
+        basicRules: event.basicRules,
+        meetingLink: event.meetingLink,
+        buildingName: event.buildingName,
+        registrationDeadline: event.registrationDeadline,
+        maxScansPerTicket: event.maxScansPerTicket,
+        days: await this.prisma.eventDay.findMany({ where: { eventId: event.id }, orderBy: { dayNumber: 'asc' } }),
+        eventMode: event.eventMode,
+        coordinatorName: event.coordinatorName,
+        coordinatorEmail: event.coordinatorEmail,
+        coordinatorPhone: event.coordinatorPhone,
         status: event.status,
       },
 
@@ -730,5 +807,116 @@ export class EventsService {
 
       registrationForm: event.registrationForms[0] ?? null,
     };
+  }
+
+  private formatSeatAvailability(
+    id: string,
+    capacity: number | null,
+    registeredSeats: number,
+    registrationDeadline?: Date | null,
+    endDate?: Date | null,
+    endTime?: Date | null,
+  ) {
+    const now = Date.now();
+    const deadlinePassed = Boolean(
+      registrationDeadline && now >= new Date(registrationDeadline).getTime(),
+    );
+    const eventEndRef = endTime || endDate;
+    const eventEnded = Boolean(
+      eventEndRef && now >= new Date(eventEndRef).getTime(),
+    );
+    const isRegistrationClosed = deadlinePassed || eventEnded;
+
+    const hasCap = Boolean(capacity && capacity > 0);
+    const remainingSeats = hasCap ? Math.max(0, capacity! - registeredSeats) : null;
+    const isSoldOut = Boolean(hasCap && remainingSeats === 0);
+    const showSeatsCountdown = Boolean(
+      !isRegistrationClosed && remainingSeats !== null && remainingSeats > 0 && remainingSeats <= 10,
+    );
+
+    const registrationClosedReason = eventEnded
+      ? 'EVENT_ENDED'
+      : deadlinePassed
+        ? 'DEADLINE_PASSED'
+        : isSoldOut
+          ? 'CAPACITY_FULL'
+          : null;
+
+    return {
+      eventId: id,
+      capacity: hasCap ? capacity : null,
+      registeredSeats,
+      registeredCount: registeredSeats,
+      remainingSeats,
+      isFull: isSoldOut,
+      isSoldOut,
+      isRegistrationClosed,
+      registrationClosedReason,
+      canRegister: !isRegistrationClosed && !isSoldOut,
+      showSeatsCountdown,
+    };
+  }
+
+  async getSeatsCount(ids?: string[]) {
+    const events = await this.prisma.event.findMany({
+      where: {
+        status: 'PUBLISHED',
+        ...(ids && ids.length > 0 ? { id: { in: ids } } : {}),
+      },
+      select: {
+        id: true,
+        capacity: true,
+        registrationDeadline: true,
+        endDate: true,
+        endTime: true,
+        _count: {
+          select: {
+            registrations: { where: { status: 'ACTIVE' } },
+          },
+        },
+      },
+    });
+
+    return events.map((ev) =>
+      this.formatSeatAvailability(
+        ev.id,
+        ev.capacity,
+        ev._count.registrations,
+        ev.registrationDeadline,
+        ev.endDate,
+        ev.endTime,
+      ),
+    );
+  }
+
+  async getEventSeatsCount(eventId: string) {
+    const ev = await this.prisma.event.findUnique({
+      where: { id: eventId },
+      select: {
+        id: true,
+        capacity: true,
+        registrationDeadline: true,
+        endDate: true,
+        endTime: true,
+        _count: {
+          select: {
+            registrations: { where: { status: 'ACTIVE' } },
+          },
+        },
+      },
+    });
+
+    if (!ev) {
+      throw new NotFoundException('Event not found');
+    }
+
+    return this.formatSeatAvailability(
+      ev.id,
+      ev.capacity,
+      ev._count.registrations,
+      ev.registrationDeadline,
+      ev.endDate,
+      ev.endTime,
+    );
   }
 }

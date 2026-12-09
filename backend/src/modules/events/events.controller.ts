@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
@@ -38,6 +39,19 @@ export class EventsController {
   @Get()
   getPublishedEvents() {
     return this.eventsService.getPublishedEvents();
+  }
+
+  @Get('seats-count')
+  getSeatsCount(@Query('ids') ids?: string) {
+    const idList = ids
+      ? ids.split(',').map((s) => s.trim()).filter(Boolean)
+      : undefined;
+    return this.eventsService.getSeatsCount(idList);
+  }
+
+  @Get(':id/seats-count')
+  getEventSeatsCount(@Param('id', new ParseUUIDPipe()) id: string) {
+    return this.eventsService.getEventSeatsCount(id);
   }
   @Get('my')
   @UseGuards(JwtAuthGuard, RolesGuard)

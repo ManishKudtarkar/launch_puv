@@ -12,7 +12,7 @@ import { ReorderAgendaDto } from './dto/reorder-agenda.dto';
 
 @Injectable()
 export class AgendaService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) { }
 
   async create(
     eventId: string,
@@ -52,6 +52,7 @@ export class AgendaService {
         eventId,
         title: createAgendaDto.title,
         description: createAgendaDto.description,
+        sessionType: createAgendaDto.sessionType,
         startTime: new Date(createAgendaDto.startTime),
         endTime: createAgendaDto.endTime
           ? new Date(createAgendaDto.endTime)
@@ -105,9 +106,14 @@ export class AgendaService {
       );
     }
 
-    if (event.status !== 'DRAFT') {
+    if (
+      event.status !== 'DRAFT' &&
+      event.status !== 'CHANGES_REQUESTED' &&
+      event.status !== 'APPROVED' &&
+      event.status !== 'PUBLISHED'
+    ) {
       throw new ForbiddenException(
-        'Agenda can only be modified for draft events',
+        'Agenda cannot be modified in the current event status',
       );
     }
 
@@ -129,6 +135,7 @@ export class AgendaService {
       data: {
         title: updateAgendaDto.title,
         description: updateAgendaDto.description,
+        sessionType: updateAgendaDto.sessionType,
         startTime: updateAgendaDto.startTime
           ? new Date(updateAgendaDto.startTime)
           : undefined,
@@ -157,9 +164,14 @@ export class AgendaService {
       );
     }
 
-    if (event.status !== 'DRAFT') {
+    if (
+      event.status !== 'DRAFT' &&
+      event.status !== 'CHANGES_REQUESTED' &&
+      event.status !== 'APPROVED' &&
+      event.status !== 'PUBLISHED'
+    ) {
       throw new ForbiddenException(
-        'Agenda can only be modified for draft events',
+        'Agenda cannot be modified in the current event status',
       );
     }
 
@@ -207,9 +219,14 @@ export class AgendaService {
       );
     }
 
-    if (event.status !== 'DRAFT') {
+    if (
+      event.status !== 'DRAFT' &&
+      event.status !== 'CHANGES_REQUESTED' &&
+      event.status !== 'APPROVED' &&
+      event.status !== 'PUBLISHED'
+    ) {
       throw new ForbiddenException(
-        'Agenda can only be modified for draft events',
+        'Agenda cannot be modified in the current event status',
       );
     }
 

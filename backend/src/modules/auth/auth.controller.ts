@@ -10,6 +10,7 @@ import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
+import { DirectResetPasswordDto } from './dto/direct-reset-password.dto';
 import { ApiBearerAuth } from '@nestjs/swagger'; // add this import
 @Controller('auth')
 export class AuthController {
@@ -56,6 +57,16 @@ export class AuthController {
       dto.token,
       dto.newPassword,
       dto.email,
+    );
+  }
+
+  // Direct email-based reset for testing/dev mode. Gate or remove before production.
+  @Post('direct-reset-password')
+  async directResetPassword(@Body() dto: DirectResetPasswordDto) {
+    return this.authService.directResetPassword(
+      dto.email,
+      dto.newPassword,
+      dto.confirmPassword,
     );
   }
 

@@ -56,6 +56,11 @@ describe('AuthController', () => {
         registerDto.email,
         registerDto.password,
         registerDto.userType,
+        {
+          department: undefined,
+          ugNumber: undefined,
+          enrollmentNumber: undefined,
+        },
       );
 
       expect(result).toEqual(expectedResult);

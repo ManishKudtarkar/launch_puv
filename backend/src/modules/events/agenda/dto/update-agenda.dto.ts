@@ -18,6 +18,11 @@ export class UpdateAgendaDto {
   @IsString()
   description?: string;
 
+  @ApiPropertyOptional({ example: 'Keynote' })
+  @IsOptional()
+  @IsString()
+  sessionType?: string;
+
   @ApiPropertyOptional({
     example: '2026-10-15T10:00:00.000Z',
     format: 'date-time',

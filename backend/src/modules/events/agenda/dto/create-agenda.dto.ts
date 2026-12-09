@@ -20,6 +20,12 @@ export class CreateAgendaDto {
   @MaxLength(3000)
   description?: string;
 
+  @ApiPropertyOptional({ example: 'Keynote' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  sessionType?: string;
+
   @ApiProperty({ example: '2026-08-24T09:00:00.000Z', format: 'date-time' })
   @IsDateString()
   startTime!: string;

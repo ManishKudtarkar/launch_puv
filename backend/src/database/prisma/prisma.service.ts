@@ -41,6 +41,11 @@ function createClient(): PrismaClient {
       process.env.NODE_ENV === 'development'
         ? ['warn', 'error']
         : ['error'],
+    // Increase transaction timeout to 30 seconds to handle complex operations
+    transactionOptions: {
+      maxWait: 30000, // Maximum time to wait to acquire a transaction (ms)
+      timeout: 30000, // Maximum time a transaction can run (ms)
+    },
   });
 }
 
@@ -62,6 +67,10 @@ export class PrismaService
           connectionString: process.env.DATABASE_URL,
           ssl: getSslConfig(),
         }),
+        transactionOptions: {
+          maxWait: 30000,
+          timeout: 30000,
+        },
       });
       // Overwrite the internal engine reference with the cached one so all
       // queries go through the already-connected pool.
@@ -79,7 +88,13 @@ export class PrismaService
       ssl: getSslConfig(),
     });
 
-    super({ adapter });
+    super({
+      adapter,
+      transactionOptions: {
+        maxWait: 30000,
+        timeout: 30000,
+      },
+    });
 
     if (process.env.NODE_ENV !== 'production') {
       globalForPrisma._prismaClient = this;
