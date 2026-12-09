@@ -1,4 +1,4 @@
-import { IsArray, IsDateString, IsNumber, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsDateString, IsIn, IsInt, IsNumber, IsOptional, IsString } from 'class-validator';
 
 export class UpdateTicketSettingsDto {
   @IsOptional()
@@ -17,4 +17,9 @@ export class UpdateTicketSettingsDto {
   @IsArray()
   @IsString({ each: true })
   scannedFieldsConfig?: string[]; // e.g. ["FULL_NAME", "EMAIL", "PHONE", "STUDENT_ID", "BRANCH"]
+
+  @IsOptional()
+  @IsInt()
+  @IsIn([1, 2])
+  maxScansPerTicket?: number;
 }

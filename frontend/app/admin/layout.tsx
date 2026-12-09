@@ -40,29 +40,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const authUser = useAuthStore((s) => s.user);
   const demoLogout = useDemoStore((s) => s.logout);
   const authLogout = useAuthStore((s) => s.logout);
-  const [collapsed, setCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
-
-  const sidebarWidth = collapsed ? SIDEBAR_COLLAPSED : SIDEBAR_EXPANDED;
-  const mainRef = useRef<HTMLElement>(null);
-
-  // Keep main content flush beside sidebar on resize and sidebar toggle
-  useEffect(() => {
-    const apply = () => {
-      const el = mainRef.current;
-      if (!el) return;
-      if (window.innerWidth >= 768) {
-        el.style.marginLeft = `${sidebarWidth}px`;
-        el.style.width = `calc(100% - ${sidebarWidth}px)`;
-      } else {
-        el.style.marginLeft = "0px";
-        el.style.width = "100%";
-      }
-    };
-    apply();
-    window.addEventListener("resize", apply);
-    return () => window.removeEventListener("resize", apply);
-  }, [sidebarWidth]);
+  const collapsed = false;
 
   // "Main Dashboard": Event Admins return to their student portal (where the
   // Event Admin card lives); Super/Platform Admins return to their own dashboard.
@@ -205,30 +184,16 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           />
         </div>
 
-        {/* ─── Sidebar (desktop only) ─── */}
+        {/* ─── Sidebar (desktop only, permanently visible) ─── */}
+        <div className="md:flex md:h-screen md:overflow-hidden bg-[#FAF8F5]">
         <aside
-          className="hidden md:flex fixed top-0 left-0 h-screen z-[200] flex-col overflow-hidden"
-          style={{
-            width: `${sidebarWidth}px`,
-            transition: "width 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
-            background: "hsl(0 0% 100% / 0.12)",
-            backdropFilter: "blur(50px) saturate(1.6)",
-            WebkitBackdropFilter: "blur(50px) saturate(1.6)",
-            borderRight: "1px solid hsl(0 0% 100% / 0.35)",
-            boxShadow: "4px 0 40px hsl(0 0% 20% / 0.06), inset -1px 0 0 hsl(0 0% 100% / 0.15)",
-          }}
+          className="hidden md:flex md:w-[260px] md:shrink-0 md:sticky md:top-0 md:h-screen z-[40] flex-col overflow-hidden border-r border-[#E7E2DA] bg-[#FAF8F5]"
         >
-          {/* Logo + Toggle row */}
-          <div className="flex items-center px-4 pt-5 pb-3" style={{ gap: collapsed ? 0 : 8 }}>
+          {/* Logo row */}
+          <div className="flex items-center px-6 pt-5 pb-3">
             <Link
               href="/"
               className="flex items-center gap-[8px] flex-1 min-w-0 overflow-hidden"
-              style={{
-                opacity: collapsed ? 0 : 1,
-                maxWidth: collapsed ? 0 : 200,
-                pointerEvents: collapsed ? "none" : "auto",
-                transition: "opacity 0.2s ease, max-width 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
-              }}
             >
               <div className="w-[8px] h-[8px] rounded-full bg-[var(--accent)] flex-shrink-0 shadow-[0_1px_4px_var(--shadow-lg)]" />
               <div className="text-[1.15rem] leading-none whitespace-nowrap">
@@ -236,16 +201,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 <span className="font-normal text-[var(--col-secondary)] font-[family-name:var(--font-cursive)]">verse</span>
               </div>
             </Link>
-            <button
-              onClick={() => setCollapsed((c) => !c)}
-              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              className="w-8 h-8 flex items-center justify-center flex-shrink-0 text-[var(--col-dim)] hover:text-[var(--col-primary)] transition-all duration-200 hover:bg-[hsl(0_0%_0%_/_0.06)] cursor-pointer"
-              style={{ borderRadius: 10, marginLeft: collapsed ? "auto" : undefined }}
-            >
-              {collapsed
-                ? <PanelLeftOpen className="w-[16px] h-[16px]" strokeWidth={1.8} />
-                : <PanelLeftClose className="w-[16px] h-[16px]" strokeWidth={1.8} />}
-            </button>
           </div>
           {/* Portal label */}
           <div
@@ -263,37 +218,31 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               href={mainDashboardHref}
               className="flex items-center gap-2 px-3 py-2.5 rounded-[12px] text-[0.74rem] font-medium transition-all duration-200 font-[family-name:var(--font-ui)] group"
               style={{
-                background: "hsl(25 65% 45% / 0.10)",
-                border: "1px solid hsl(25 65% 45% / 0.25)",
-                color: "var(--accent-light)",
+                border: "1px solid #E7E2DA",
+                background: "#F5F0E8",
+                color: "#8B4513",
               }}
             >
               <svg
                 viewBox="0 0 24 24"
-                className="w-3.5 h-3.5 flex-shrink-0 group-hover:-translate-x-0.5 transition-transform duration-200"
+                className="w-4 h-4 flex-shrink-0 group-hover:-translate-x-0.5 transition-transform duration-200"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2"
+                strokeWidth="1.8"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               >
                 <line x1="19" y1="12" x2="5" y2="12" />
                 <polyline points="12 19 5 12 12 5" />
               </svg>
-              <span
-                className="whitespace-nowrap overflow-hidden transition-all duration-300"
-                style={{ opacity: collapsed ? 0 : 1, maxWidth: collapsed ? 0 : 160 }}
-              >
+              <span className="text-[14px] font-medium font-[family-name:var(--font-ui)] whitespace-nowrap">
                 Main Dashboard
               </span>
             </Link>
           </div>
 
-          {/* Divider */}
-          <div className="mx-5 h-px" style={{ background: "linear-gradient(90deg, transparent, hsl(0 0% 80% / 0.4), transparent)" }} />
-
           {/* Nav items */}
-          <nav className="flex-1 px-2 py-5 space-y-0.5 overflow-y-auto overflow-x-hidden">
+          <nav className="flex-1 px-4 py-4 space-y-1.5 overflow-y-auto overflow-x-hidden">
             {NAV_ITEMS.map((item) => {
               const active =
                 pathname === item.href ||
@@ -306,33 +255,22 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 <Link
                   key={item.href}
                   href={item.href}
-                  title={collapsed ? item.label : undefined}
-                  className={`group flex items-center gap-3 px-2.5 py-[10px] transition-all duration-300 font-[family-name:var(--font-ui)] cursor-pointer relative ${isActive ? "text-[var(--bg)]" : "text-[var(--col-secondary)] hover:text-[var(--col-primary)]"
-                    }`}
-                  style={{
-                    borderRadius: "14px",
-                    ...(isActive
-                      ? { background: "var(--col-primary)", boxShadow: "0 4px 20px hsl(0 0% 10% / 0.25), inset 0 1px 0 hsl(0 0% 100% / 0.08)" }
-                      : { background: "transparent" }),
-                    justifyContent: collapsed ? "center" : undefined,
-                  }}
+                  className={`group flex items-center gap-3 px-4 py-2.5 rounded-[14px] transition-colors font-[family-name:var(--font-ui)] cursor-pointer ${
+                    isActive
+                      ? "bg-[#141413] text-white"
+                      : "text-[#57534E] hover:text-[#1C1917] hover:bg-[#F5F0E8]/70"
+                  }`}
                 >
-                  <div
-                    className={`w-8 h-8 flex items-center justify-center flex-shrink-0 transition-all duration-300 ${isActive ? "" : "group-hover:scale-110"}`}
-                    style={{ borderRadius: "10px", ...(isActive ? { background: "hsl(0 0% 100% / 0.15)" } : { background: "hsl(0 0% 0% / 0.03)" }) }}
-                  >
-                    <Icon className="w-[15px] h-[15px]" strokeWidth={1.8} />
-                  </div>
-                  <span
-                    className="text-[0.78rem] font-medium whitespace-nowrap overflow-hidden"
-                    style={{
-                      flex: collapsed ? "0 0 0" : "1",
-                      opacity: collapsed ? 0 : 1,
-                      maxWidth: collapsed ? 0 : 160,
-                      transition: "opacity 0.2s ease, max-width 0.3s cubic-bezier(0.4, 0, 0.2, 1), flex 0.3s ease",
-                    }}
-                  >{item.label}</span>
-                  {isActive && !collapsed && <ChevronRight className="w-3.5 h-3.5 opacity-60 flex-shrink-0" />}
+                  <Icon
+                    className={`w-[17px] h-[17px] flex-shrink-0 ${
+                      isActive ? "text-white" : "text-[#78716C] group-hover:text-[#1C1917]"
+                    }`}
+                    strokeWidth={1.75}
+                  />
+                  <span className="flex-1 text-[14px] font-medium whitespace-nowrap">
+                    {item.label}
+                  </span>
+                  {isActive && <ChevronRight className="w-4 h-4 text-white/80 flex-shrink-0" />}
                 </Link>
               );
             })}
@@ -383,20 +321,15 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           </div>
         </aside>
 
-        {/* Main content — no margin on mobile, sidebar offset on md+ */}
+        {/* Main content — unified flex-1 column beside permanent desktop sidebar */}
         <main
-          ref={mainRef}
-          className="relative z-[3] min-h-screen pt-14 md:pt-8 pb-20 px-4 sm:px-6 lg:px-8 min-w-0 max-w-full overflow-x-hidden"
-          style={{
-            marginLeft: 0,
-            width: "100%",
-            transition: "margin-left 0.3s cubic-bezier(0.4, 0, 0.2, 1), width 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
-          }}
+          className="flex-1 min-w-0 relative z-[3] min-h-screen md:min-h-0 md:h-screen md:overflow-y-auto pt-14 md:pt-8 pb-20 px-4 sm:px-6 lg:px-8 overflow-x-hidden"
         >
           <div className="max-w-[1200px] mx-auto w-full min-w-0">
             {children}
           </div>
         </main>
+        </div>
       </div>
     </AuthGuard>
   );

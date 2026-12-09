@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { createHash, randomBytes } from 'crypto';
@@ -398,6 +399,55 @@ export class AuthService {
       });
 
       return resetToken;
+    });
+
+    return {
+      success: true,
+      message: 'Password updated successfully.',
+    };
+  }
+
+  /**
+   * Direct email-based password reset for testing/development mode.
+   * Should be gated behind an env flag or replaced with token/OTP verification in production.
+   */
+  async directResetPassword(
+    email: string,
+    newPassword: string,
+    confirmPassword: string,
+  ) {
+    if (newPassword !== confirmPassword) {
+      throw new BadRequestException(
+        'New password and confirm password do not match.',
+      );
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({
+      where: { email: normalizedEmail },
+      select: { id: true },
+    });
+
+    if (!user) {
+      throw new NotFoundException('No account found with that email address.');
+    }
+
+    const newPasswordHash = await this.passwordService.hash(newPassword);
+    const now = new Date();
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: {
+          passwordHash: newPasswordHash,
+          mustChangePassword: false,
+        },
+      });
+
+      await tx.userSession.updateMany({
+        where: { userId: user.id, revokedAt: null },
+        data: { revokedAt: now },
+      });
     });
 
     return {

@@ -18,7 +18,7 @@ import { Prisma } from '../../generated/prisma/client';
 
 @Injectable()
 export class RegistrationFormService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) { }
 
   /**
    * Verify that the event exists and belongs to the logged-in Event Admin.
@@ -46,31 +46,14 @@ export class RegistrationFormService {
     return event;
   }
 
-  /**
-   * Create a registration form for an Event Admin's own event.
-   */
-  async create(
-    eventId: string,
-    dto: CreateRegistrationFormDto,
-    user: AuthenticatedUser,
+  private validateSelectedFields(
+    fields: CreateRegistrationFormDto['selectedFields'],
   ) {
-    await this.getOwnedEvent(eventId, user);
-
-    //It should also prevent creating a new registration form after approval/publication has started.
-    const event = await this.getOwnedEvent(eventId, user);
-
-    if (event.status !== 'DRAFT' && event.status !== 'CHANGES_REQUESTED') {
-      throw new ForbiddenException(
-        'Registration form cannot be created in the current event status',
-      );
-    }
-
     const fieldMap = new Map<string, RegistrationFieldDefinition>(
       REGISTRATION_FIELDS.map((field) => [field.key, field]),
     );
 
-    const requestedKeys = dto.selectedFields.map((field) => field.key);
-
+    const requestedKeys = fields.map((field) => field.key);
     const duplicateKeys = requestedKeys.filter(
       (key, index) => requestedKeys.indexOf(key) !== index,
     );
@@ -81,21 +64,63 @@ export class RegistrationFormService {
       );
     }
 
-    for (const field of dto.selectedFields) {
-      if (!fieldMap.has(field.key)) {
+    const optionRequiredTypes = new Set(['RADIO', 'DROPDOWN', 'CHECKBOXES']);
+
+    for (const field of fields) {
+      const isCustom = Boolean(field.isCustom || field.key.startsWith('CUSTOM_'));
+      if (isCustom) {
+        if (!field.label?.trim()) {
+          throw new BadRequestException(
+            `Custom field ${field.key} must have a label`,
+          );
+        }
+        const typeUpper = (field.inputType || 'TEXT').toUpperCase();
+        if (optionRequiredTypes.has(typeUpper)) {
+          const cleanOpts = (field.options || []).map((o) => o.trim()).filter(Boolean);
+          if (cleanOpts.length === 0) {
+            throw new BadRequestException(
+              `Custom field "${field.label}" (${typeUpper}) must include at least one option`,
+            );
+          }
+        }
+        continue;
+      }
+
+      const definition = fieldMap.get(field.key);
+      if (!definition) {
         throw new BadRequestException(
           `Invalid registration field: ${field.key}`,
         );
       }
 
-      const definition = fieldMap.get(field.key);
-
-      if (definition?.systemMandatory && !field.required) {
+      if (definition.systemMandatory && !field.required) {
         throw new BadRequestException(
           `${field.key} is a system mandatory field and cannot be optional`,
         );
       }
     }
+  }
+
+  /**
+   * Create a registration form for an Event Admin's own event.
+   * Also handles upsert for APPROVED / PUBLISHED events — in those cases the
+   * existing live form is updated in-place rather than creating a new DRAFT.
+   */
+  async create(
+    eventId: string,
+    dto: CreateRegistrationFormDto,
+    user: AuthenticatedUser,
+  ) {
+    const event = await this.getOwnedEvent(eventId, user);
+
+    const editableStatuses = ['DRAFT', 'CHANGES_REQUESTED', 'APPROVED', 'PUBLISHED', 'PENDING_APPROVAL'];
+    if (!editableStatuses.includes(event.status)) {
+      throw new ForbiddenException(
+        'Registration form cannot be created in the current event status',
+      );
+    }
+
+    this.validateSelectedFields(dto.selectedFields);
 
     const mandatoryFields = REGISTRATION_FIELDS.filter(
       (field) => field.systemMandatory,
@@ -110,6 +135,37 @@ export class RegistrationFormService {
         })),
       ...dto.selectedFields,
     ];
+
+    // For APPROVED / PUBLISHED events the DRAFT form has already been promoted
+    // to PUBLISHED status. Update that live form in-place instead of creating a
+    // new DRAFT version (which would be ignored by findPublished / registrations).
+    if (event.status === 'APPROVED' || event.status === 'PUBLISHED') {
+      const liveForm = await this.prisma.eventRegistrationForm.findFirst({
+        where: { eventId },
+        orderBy: { version: 'desc' },
+      });
+
+      if (liveForm) {
+        return this.prisma.eventRegistrationForm.update({
+          where: { id: liveForm.id },
+          data: {
+            mandatoryFields,
+            selectedFields: selectedFields as unknown as Prisma.InputJsonValue,
+          },
+        });
+      }
+
+      // No form exists yet — create a published one directly
+      return this.prisma.eventRegistrationForm.create({
+        data: {
+          eventId,
+          version: 1,
+          mandatoryFields,
+          selectedFields: selectedFields as unknown as Prisma.InputJsonValue,
+          status: 'PUBLISHED',
+        },
+      });
+    }
 
     const existingForm = await this.prisma.eventRegistrationForm.findFirst({
       where: {
@@ -159,7 +215,8 @@ export class RegistrationFormService {
   }
 
   /**
-   * Update the current draft registration form.
+   * Update the current registration form.
+   * Allowed for DRAFT, CHANGES_REQUESTED, PENDING_APPROVAL, APPROVED, PUBLISHED.
    */
   async update(
     eventId: string,
@@ -167,63 +224,27 @@ export class RegistrationFormService {
     user: AuthenticatedUser,
   ) {
     const event = await this.getOwnedEvent(eventId, user);
-    //event form can only be edited in DRAFT, CHANGES_REQUESTED
-    if (
-      event.status !== 'DRAFT' &&
-      event.status !== 'CHANGES_REQUESTED'
-      //event.status !== 'APPROVED' &&
-      //event.status !== 'PUBLISHED'
-    ) {
+
+    const editableStatuses = ['DRAFT', 'CHANGES_REQUESTED', 'APPROVED', 'PUBLISHED', 'PENDING_APPROVAL'];
+    if (!editableStatuses.includes(event.status)) {
       throw new ForbiddenException(
         'Registration form cannot be edited in the current event status',
       );
     }
 
+    // For APPROVED / PUBLISHED events the form status is 'PUBLISHED'.
+    // For DRAFT / CHANGES_REQUESTED / PENDING_APPROVAL the form status is 'DRAFT'.
+    // Find whichever form exists (most recent version wins).
     const form = await this.prisma.eventRegistrationForm.findFirst({
-      where: {
-        eventId,
-        status: 'DRAFT',
-      },
-      orderBy: {
-        version: 'desc',
-      },
+      where: { eventId },
+      orderBy: { version: 'desc' },
     });
 
     if (!form) {
-      throw new NotFoundException('Draft registration form not found');
+      throw new NotFoundException('Registration form not found for this event');
     }
 
-    const fieldMap = new Map<string, RegistrationFieldDefinition>(
-      REGISTRATION_FIELDS.map((field) => [field.key, field]),
-    );
-
-    const requestedKeys = dto.selectedFields.map((field) => field.key);
-
-    const duplicateKeys = requestedKeys.filter(
-      (key, index) => requestedKeys.indexOf(key) !== index,
-    );
-
-    if (duplicateKeys.length > 0) {
-      throw new BadRequestException(
-        `Duplicate fields: ${duplicateKeys.join(', ')}`,
-      );
-    }
-
-    for (const field of dto.selectedFields) {
-      const definition = fieldMap.get(field.key);
-
-      if (!definition) {
-        throw new BadRequestException(
-          `Invalid registration field: ${field.key}`,
-        );
-      }
-
-      if (definition.systemMandatory && !field.required) {
-        throw new BadRequestException(
-          `${field.key} is a system mandatory field and cannot be optional`,
-        );
-      }
-    }
+    this.validateSelectedFields(dto.selectedFields);
 
     const mandatoryFields = REGISTRATION_FIELDS.filter(
       (field) => field.systemMandatory,

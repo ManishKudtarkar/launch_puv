@@ -1,6 +1,10 @@
 import {
   IsArray,
   IsDateString,
+  IsEmail,
+  IsEnum,
+  IsInt,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -8,9 +12,12 @@ import {
   IsUUID,
   MaxLength,
   Matches,
+  Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { EventMode } from '../../../generated/prisma/enums';
 import { EventDayLabelDto } from './event-day-label.dto';
 
 export class CreateEventDto {
@@ -61,6 +68,55 @@ export class CreateEventDto {
   @IsString()
   @MaxLength(300)
   venue?: string;
+
+  @IsOptional()
+  @IsEnum(EventMode)
+  eventMode?: EventMode;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  coordinatorName?: string;
+
+  @IsOptional()
+  @IsEmail()
+  @MaxLength(200)
+  coordinatorEmail?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  coordinatorPhone?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  capacity?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  basicRules?: string;
+
+  @IsOptional()
+  @ValidateIf((o) => o.eventMode === 'ONLINE' || o.eventMode === 'HYBRID')
+  @IsUrl()
+  @MaxLength(500)
+  meetingLink?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  buildingName?: string;
+
+  @IsOptional()
+  @IsDateString()
+  registrationDeadline?: string;
+
+  @IsOptional()
+  @IsInt()
+  @IsIn([1, 2])
+  maxScansPerTicket?: number;
 
   @IsOptional()
   @IsUUID()

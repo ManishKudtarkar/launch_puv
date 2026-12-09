@@ -99,8 +99,29 @@ function formatTimeRange(startIso: string, endIso: string) {
 export default function ExploreEventsPage() {
   const router = useRouter();
   const [events, setEvents] = useState<ApiEvent[]>([]);
+  const [seatsMap, setSeatsMap] = useState<Record<string, { remainingSeats: number | null; isSoldOut: boolean; isRegistrationClosed: boolean; showSeatsCountdown: boolean }>>({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+
+  useEffect(() => {
+    if (events.length === 0) return;
+    const ids = events.map((e) => e.id).filter(Boolean);
+    api.events
+      .seatsCount(ids)
+      .then((list) => {
+        const next: Record<string, { remainingSeats: number | null; isSoldOut: boolean; isRegistrationClosed: boolean; showSeatsCountdown: boolean }> = {};
+        for (const item of list) {
+          next[item.eventId] = {
+            remainingSeats: item.remainingSeats,
+            isSoldOut: item.isSoldOut || item.isFull,
+            isRegistrationClosed: item.isRegistrationClosed,
+            showSeatsCountdown: item.showSeatsCountdown,
+          };
+        }
+        setSeatsMap(next);
+      })
+      .catch(() => {});
+  }, [events]);
 
   const [selectedTimeline, setSelectedTimeline] = useState<TimelineFilter>("all");
   const [search, setSearch] = useState("");
@@ -411,16 +432,39 @@ export default function ExploreEventsPage() {
                           <ArrowRight className="w-3.5 h-3.5" />
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            router.push(eventUrlFor(event));
-                          }}
-                          className="w-full rounded-full border border-[hsl(0_0%_85%_/_0.6)] bg-[hsl(0_0%_96%_/_0.55)] px-5 py-2.5 text-center text-xs font-semibold text-[var(--col-primary)] transition-all duration-300 hover:bg-[hsl(0_0%_96%_/_0.9)] hover:border-[var(--line)] sm:w-auto cursor-pointer font-[family-name:var(--font-display)]"
-                        >
-                          Register Now ({Math.max(capacity - attendance, 0)} spots left)
-                        </button>
+                        {(() => {
+                          const seatInfo = seatsMap[event.id];
+                          const isClosed =
+                            seatInfo?.isRegistrationClosed ??
+                            Boolean(
+                              event.isRegistrationClosed ||
+                              (event.registrationDeadline && Date.now() >= new Date(event.registrationDeadline).getTime())
+                            );
+                          const isFull = seatInfo?.isSoldOut ?? Boolean(event.isFull || event.isSoldOut);
+                          const isDisabled = isClosed || isFull;
+                          const showCountdown = !isDisabled && (seatInfo?.showSeatsCountdown ?? false);
+                          const remaining = seatInfo?.remainingSeats ?? null;
+                          const label = isClosed
+                            ? "Registration Closed"
+                            : isFull
+                              ? "Registration Full"
+                              : showCountdown && remaining !== null
+                                ? `Register Now (${remaining} ${remaining === 1 ? "seat" : "seats"} left)`
+                                : "Register Now";
+                          return (
+                            <button
+                              type="button"
+                              disabled={isDisabled}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (!isDisabled) router.push(eventUrlFor(event));
+                              }}
+                              className="w-full rounded-full border border-[hsl(0_0%_85%_/_0.6)] bg-[hsl(0_0%_96%_/_0.55)] px-5 py-2.5 text-center text-xs font-semibold text-[var(--col-primary)] transition-all duration-300 hover:bg-[hsl(0_0%_96%_/_0.9)] hover:border-[var(--line)] sm:w-auto cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed font-[family-name:var(--font-display)]"
+                            >
+                              {label}
+                            </button>
+                          );
+                        })()}
                       </div>
                     </div>
                   </article>

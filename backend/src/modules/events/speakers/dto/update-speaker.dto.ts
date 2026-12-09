@@ -3,6 +3,7 @@ import {
   IsOptional,
   IsString,
   IsUrl,
+  Matches,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -46,7 +47,10 @@ export class UpdateSpeakerDto {
     example: 'https://example.com/speakers/raj-patel.jpg',
   })
   @IsOptional()
-  @IsUrl()
+  @IsString()
+  @Matches(/^(https?:\/\/.+|data:image\/.+;base64,.+)$/, {
+    message: 'photoUrl must be a valid URL or a base64 image data URI',
+  })
   photoUrl?: string;
 
   @ApiPropertyOptional({

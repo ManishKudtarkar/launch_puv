@@ -1,9 +1,11 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   ArrayMaxSize,
   IsArray,
   IsBoolean,
+  IsOptional,
   IsString,
+  MaxLength,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -20,6 +22,29 @@ export class SelectedRegistrationFieldDto {
   })
   @IsBoolean()
   required!: boolean;
+
+  @ApiPropertyOptional({ example: 'T-Shirt Size' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  label?: string;
+
+  @ApiPropertyOptional({ example: 'DROPDOWN' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  inputType?: string;
+
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @IsBoolean()
+  isCustom?: boolean;
+
+  @ApiPropertyOptional({ type: [String], example: ['S', 'M', 'L', 'XL'] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  options?: string[];
 }
 
 export class CreateRegistrationFormDto {

@@ -13,6 +13,10 @@ async function bootstrap() {
     logger: ['log', 'error', 'warn', 'debug', 'verbose'],
   });
 
+  // Allow large base64 banner/image payloads without hitting Express's 100kb default limit
+  app.useBodyParser('json', { limit: '50mb' });
+  app.useBodyParser('urlencoded', { limit: '50mb', extended: true });
+
   // Behind Cloudflare + Render: trust the forwarding proxies so req.ip is the
   // real client (used as the rate-limit fallback when cf-connecting-ip is absent).
   app.set('trust proxy', true);

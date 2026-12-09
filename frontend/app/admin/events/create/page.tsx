@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Squircle } from "@squircle-js/react";
 import {
   api,
@@ -15,6 +15,7 @@ import {
   type Volunteer,
 } from "@/lib/api-client";
 import { useAuthStore } from "@/store/auth-store";
+import { PUVerseClassicTemplate } from "@/components/events/PUVerseClassicTemplate";
 import {
   ArrowLeft,
   ArrowRight,
@@ -33,6 +34,7 @@ import {
   ShieldCheck,
   Users,
   Eye,
+  Ticket,
 } from "lucide-react";
 
 const STEPS = [
@@ -43,7 +45,7 @@ const STEPS = [
   { label: "Sponsors", caption: "Partners" },
   { label: "Registration Form", caption: "Field builder" },
   { label: "Tickets & Volunteers", caption: "Release & staff" },
-  { label: "Preview", caption: "Review event" },
+  { label: "Theme Select", caption: "Visual style" },
   { label: "Publish", caption: "Submit event" },
 ];
 
@@ -57,6 +59,14 @@ type EventDraft = {
   startTime: string;
   endTime: string;
   venue: string;
+  buildingName: string;
+  capacity: string;
+  basicRules: string;
+  meetingLink: string;
+  eventMode: "IN_PERSON" | "ONLINE" | "HYBRID";
+  coordinatorName: string;
+  coordinatorEmail: string;
+  coordinatorPhone: string;
   communityId?: string;
   clubId?: string;
   agenda: AgendaItem[];
@@ -66,6 +76,8 @@ type EventDraft = {
   ticketReleaseMode: string;
   ticketReleaseHours: number;
   ticketReleaseCustomDate: string;
+  registrationDeadline: string;
+  maxScansPerTicket: 1 | 2;
   scannedFieldsConfig: string[];
   volunteers: Volunteer[];
   dayLabels: DayLabel[];
@@ -108,6 +120,14 @@ const INITIAL_DRAFT: EventDraft = {
   startTime: `${new Date().toISOString().split("T")[0]}T09:00`,
   endTime: `${new Date().toISOString().split("T")[0]}T17:00`,
   venue: "Seminar Hall 2",
+  buildingName: "",
+  capacity: "",
+  basicRules: "",
+  meetingLink: "",
+  eventMode: "IN_PERSON",
+  coordinatorName: "",
+  coordinatorEmail: "",
+  coordinatorPhone: "",
   communityId: undefined,
   clubId: undefined,
   agenda: [],
@@ -117,22 +137,22 @@ const INITIAL_DRAFT: EventDraft = {
   ticketReleaseMode: "IMMEDIATE",
   ticketReleaseHours: 24,
   ticketReleaseCustomDate: "",
+  registrationDeadline: "",
+  maxScansPerTicket: 1,
   scannedFieldsConfig: ["FULL_NAME", "EMAIL", "UNIVERSITY_ID", "PHONE_NUMBER", "DEPARTMENT"],
   volunteers: [],
   dayLabels: [],
 };
 
 const glassStyle = {
-  background: "hsl(0 0% 96% / 0.42)",
-  backdropFilter: "blur(24px) saturate(1.4)",
-  WebkitBackdropFilter: "blur(24px) saturate(1.4)",
-  boxShadow: "0 2px 20px var(--shadow), inset 0 1px 0 hsl(0 0% 100% / 0.6)",
+  background: "#FFFFFF",
+  border: "1px solid #E7E2DA",
 };
 
 const inputStyle = {
-  background: "hsl(0 0% 100% / 0.55)",
-  border: "1px solid hsl(0 0% 85% / 0.5)",
-  borderRadius: "14px",
+  background: "#FFFFFF",
+  border: "1px solid #E7E2DA",
+  borderRadius: "12px",
 };
 
 const inputClass =
@@ -181,6 +201,14 @@ export default function CreateEventPage() {
   const [ticketSaveSuccess, setTicketSaveSuccess] = useState("");
   const [ticketSaveError, setTicketSaveError] = useState("");
   const [loadingInitial, setLoadingInitial] = useState(!!eventIdParam);
+
+  // Autosave state & refs (Steps 1–8)
+  const [autosaveStatus, setAutosaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [autosaveError, setAutosaveError] = useState("");
+  const [stepTransitionNote, setStepTransitionNote] = useState("");
+  const isDirtyRef = useRef(false);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveInFlightRef = useRef<Promise<boolean> | null>(null);
 
   const [availableCommunities, setAvailableCommunities] = useState<Array<{ id: string; name: string }>>([]);
   const [availableClubs, setAvailableClubs] = useState<Array<{ id: string; name: string }>>([]);
@@ -268,8 +296,8 @@ export default function CreateEventPage() {
           try {
             const d = new Date(isoStr);
             if (isNaN(d.getTime())) return null;
-            const hh = String(d.getHours()).padStart(2, "0");
-            const mm = String(d.getMinutes()).padStart(2, "0");
+            const hh = String(d.getUTCHours()).padStart(2, "0");
+            const mm = String(d.getUTCMinutes()).padStart(2, "0");
             return `${datePart}T${hh}:${mm}`;
           } catch {
             return null;
@@ -300,20 +328,43 @@ export default function CreateEventPage() {
             startTime: resolvedStartTime,
             endTime: resolvedEndTime,
             venue: eventData.venue || "",
+            buildingName: eventData.buildingName || "",
+            capacity: eventData.capacity != null ? String(eventData.capacity) : "",
+            basicRules: eventData.basicRules || "",
+            meetingLink: eventData.meetingLink || "",
+            eventMode: (eventData.eventMode as "IN_PERSON" | "ONLINE" | "HYBRID") || "IN_PERSON",
+            registrationDeadline: toDateTimeLocal(eventData.registrationDeadline, eventData.registrationDeadline ? eventData.registrationDeadline.split("T")[0] : resolvedEndDate) ?? "",
+            maxScansPerTicket: eventData.maxScansPerTicket === 2 ? 2 : 1,
+            coordinatorName: eventData.coordinatorName || "",
+            coordinatorEmail: eventData.coordinatorEmail || "",
+            coordinatorPhone: eventData.coordinatorPhone || "",
             communityId: eventData.communityId || prev.communityId,
             clubId: eventData.clubId || prev.clubId,
             // Hydrate dayLabels from the server's EventDay array.
             // Preserve existing titles when the server has no days yet.
             dayLabels: Array.isArray(eventData.days) && eventData.days.length > 0
-              ? eventData.days.map((d: { dayNumber: number; title?: string; date: string }) => ({
-                dayNumber: d.dayNumber,
-                title: d.title ?? `Day ${d.dayNumber}`,
-                date: d.date ? d.date.split("T")[0] : undefined,
-              }))
+              ? eventData.days.map((d: { dayNumber: number; title?: string; date: string; startTime?: string; endTime?: string; venue?: string; capacity?: number; meetingLink?: string }) => {
+                const dateStr = d.date ? d.date.split("T")[0] : resolvedStartDate;
+                return {
+                  dayNumber: d.dayNumber,
+                  title: d.title ?? `Day ${d.dayNumber}`,
+                  date: d.date ? d.date.split("T")[0] : undefined,
+                  startTime: toDateTimeLocal(d.startTime, dateStr) ?? undefined,
+                  endTime: toDateTimeLocal(d.endTime, dateStr) ?? undefined,
+                  venue: d.venue ?? undefined,
+                  capacity: d.capacity ?? undefined,
+                  meetingLink: d.meetingLink ?? undefined,
+                };
+              })
               : prev.dayLabels,
             agenda:
               agendaRes.status === "fulfilled" && Array.isArray(agendaRes.value)
-                ? (agendaRes.value as AgendaItem[])
+                ? (agendaRes.value as AgendaItem[]).map((item: AgendaItem) => ({
+                  ...item,
+                  // Convert ISO datetime to datetime-local format (YYYY-MM-DDTHH:MM)
+                  startTime: item.startTime ? item.startTime.slice(0, 16) : "",
+                  endTime: item.endTime ? item.endTime.slice(0, 16) : "",
+                }))
                 : prev.agenda,
             speakers:
               speakersRes.status === "fulfilled" && Array.isArray(speakersRes.value)
@@ -331,7 +382,7 @@ export default function CreateEventPage() {
       // Check registration form
       const rawForm = formRes.status === "fulfilled" ? formRes.value : previewData?.registrationForm;
       if (rawForm && typeof rawForm === "object") {
-        const formObj = rawForm as { selectedFields?: { key: string; required?: boolean }[] };
+        const formObj = rawForm as { selectedFields?: { key: string; required?: boolean; label?: string; inputType?: string; isCustom?: boolean; options?: string[] }[] };
         if (Array.isArray(formObj.selectedFields) && formObj.selectedFields.length > 0) {
           const libraryMap = new Map(REGISTRATION_FIELD_LIBRARY.map((f) => [f.key, f]));
           const loadedFields: RegistrationField[] = [];
@@ -342,6 +393,17 @@ export default function CreateEventPage() {
               loadedFields.push({
                 ...def,
                 required: def.systemMandatory ? true : (item.required ?? false),
+              });
+            } else if (item.isCustom || item.key.startsWith("CUSTOM_")) {
+              loadedFields.push({
+                key: item.key,
+                label: item.label || item.key,
+                category: "CUSTOM",
+                inputType: item.inputType || "TEXT",
+                systemMandatory: false,
+                required: item.required ?? false,
+                isCustom: true,
+                options: item.options,
               });
             }
           }
@@ -360,6 +422,7 @@ export default function CreateEventPage() {
   }, [currentEventId]);
 
   const updateDraft = <K extends keyof EventDraft>(key: K, value: EventDraft[K]) => {
+    isDirtyRef.current = true;
     setDraft((current) => ({ ...current, [key]: value }));
   };
 
@@ -405,17 +468,37 @@ export default function CreateEventPage() {
       const eventPayload = {
         title: draft.title.trim() || "Untitled Event Draft",
         ...(draft.description.trim() ? { description: draft.description.trim() } : {}),
-        // Only send bannerUrl if it's a real URL (not a data URI too large for the validator)
-        ...(draft.bannerUrl && draft.bannerUrl.startsWith("http") ? { bannerUrl: draft.bannerUrl } : {}),
+        ...(draft.bannerUrl.trim() ? { bannerUrl: draft.bannerUrl.trim() } : {}),
         eventDate: toUtcDate(draft.eventDate),
         startDate: toUtcDate(draft.startDate),
         endDate: toUtcDate(draft.endDate),
         ...(draft.startTime ? { startTime: toUtcDateTime(draft.startTime) } : {}),
         ...(draft.endTime ? { endTime: toUtcDateTime(draft.endTime) } : {}),
         ...(draft.venue.trim() ? { venue: draft.venue.trim() } : {}),
+        ...(draft.buildingName.trim() ? { buildingName: draft.buildingName.trim() } : {}),
+        ...(draft.capacity && Number(draft.capacity) > 0 ? { capacity: Number(draft.capacity) } : {}),
+        ...(draft.basicRules.trim() ? { basicRules: draft.basicRules.trim() } : {}),
+        ...(draft.meetingLink.trim() && (draft.eventMode === "ONLINE" || draft.eventMode === "HYBRID") ? { meetingLink: draft.meetingLink.trim() } : {}),
+        ...(draft.registrationDeadline ? { registrationDeadline: toUtcDateTime(draft.registrationDeadline) } : {}),
+        maxScansPerTicket: draft.maxScansPerTicket,
+        eventMode: draft.eventMode,
+        ...(draft.coordinatorName.trim() ? { coordinatorName: draft.coordinatorName.trim() } : {}),
+        ...(draft.coordinatorEmail.trim() ? { coordinatorEmail: draft.coordinatorEmail.trim() } : {}),
+        ...(draft.coordinatorPhone.trim() ? { coordinatorPhone: draft.coordinatorPhone.trim() } : {}),
         ...(draft.communityId ? { communityId: draft.communityId } : {}),
         ...(draft.clubId ? { clubId: draft.clubId } : {}),
-        ...(draft.dayLabels.length > 0 ? { dayLabels: draft.dayLabels } : {}),
+        ...(draft.dayLabels.length > 0 ? {
+          dayLabels: draft.dayLabels.map((dl) => ({
+            dayNumber: dl.dayNumber,
+            ...(dl.title ? { title: dl.title } : {}),
+            ...(dl.date ? { date: dl.date } : {}),
+            ...(dl.startTime ? { startTime: toUtcDateTime(dl.startTime) } : {}),
+            ...(dl.endTime ? { endTime: toUtcDateTime(dl.endTime) } : {}),
+            ...(dl.venue?.trim() ? { venue: dl.venue.trim() } : {}),
+            ...(dl.capacity && dl.capacity > 0 ? { capacity: Number(dl.capacity) } : {}),
+            ...(dl.meetingLink?.trim() && (draft.eventMode === "ONLINE" || draft.eventMode === "HYBRID") ? { meetingLink: dl.meetingLink.trim() } : {}),
+          })),
+        } : {}),
       };
 
       if (activeEventId) {
@@ -431,11 +514,22 @@ export default function CreateEventPage() {
       if (activeEventId && draft.agenda.length > 0) {
         for (const item of draft.agenda) {
           if (!item.title?.trim()) continue;          // skip blank/unsaved rows
+
+          // Convert datetime-local format (YYYY-MM-DDTHH:MM) to ISO
+          const convertToISO = (localDT: string) => {
+            if (!localDT) return undefined;
+            // If already in ISO format, return as is
+            if (localDT.includes('Z') || localDT.includes('+')) return localDT;
+            // Otherwise convert from datetime-local to UTC ISO
+            return `${localDT}:00.000Z`;
+          };
+
           const agendaPayload = {
             title: item.title || "Session",
             description: item.description,
-            startTime: new Date(item.startTime).toISOString(),
-            endTime: item.endTime ? new Date(item.endTime).toISOString() : undefined,
+            ...(item.sessionType ? { sessionType: item.sessionType } : {}),
+            startTime: convertToISO(item.startTime),
+            endTime: item.endTime ? convertToISO(item.endTime) : undefined,
             displayOrder: item.displayOrder,
           };
           if (item.id) {
@@ -445,7 +539,7 @@ export default function CreateEventPage() {
             // update local id so re-saves don't duplicate
             setDraft((prev) => ({
               ...prev,
-              agenda: prev.agenda.map((a, i) =>
+              agenda: prev.agenda.map((a) =>
                 a === item ? { ...a, id: saved.id } : a
               ),
             }));
@@ -506,9 +600,11 @@ export default function CreateEventPage() {
 
       setDraftSaveSuccess("Changes saved successfully!");
       setTimeout(() => setDraftSaveSuccess(""), 4000);
+      return true;
     } catch (error) {
       setDraftSaveError(getApiErrorMessage(error));
       setTimeout(() => setDraftSaveError(""), 5000);
+      return false;
     } finally {
       setSavingDraft(false);
     }
@@ -547,7 +643,19 @@ export default function CreateEventPage() {
       const selectedFields = draft.registrationFields.map((field) => ({
         key: field.key,
         required: field.systemMandatory ? true : (field.required ?? false),
+        ...(field.isCustom ? {
+          isCustom: true,
+          label: field.label,
+          inputType: field.inputType,
+          ...(field.options && field.options.length > 0 ? { options: field.options } : {}),
+        } : {}),
       }));
+
+      if (draft.registrationDeadline) {
+        await api.events.update(activeEventId, {
+          registrationDeadline: `${draft.registrationDeadline.slice(0, 10)}T${draft.registrationDeadline.slice(11, 16)}:00.000Z`,
+        });
+      }
 
       try {
         await api.events.registrationForm.update(activeEventId, { selectedFields });
@@ -557,8 +665,10 @@ export default function CreateEventPage() {
 
       setSaveSuccessMessage("Registration form saved successfully! All fields will appear on the event page.");
       setTimeout(() => setSaveSuccessMessage(""), 5000);
+      return true;
     } catch (error) {
       setSaveErrorMessage(getApiErrorMessage(error));
+      return false;
     } finally {
       setSavingRegistrationForm(false);
     }
@@ -602,15 +712,97 @@ export default function CreateEventPage() {
         ticketReleaseHours: draft.ticketReleaseHours,
         ticketReleaseCustomDate: draft.ticketReleaseCustomDate || undefined,
         scannedFieldsConfig: draft.scannedFieldsConfig,
+        maxScansPerTicket: draft.maxScansPerTicket,
       });
 
       setTicketSaveSuccess("Ticket release schedule and volunteer scanner settings saved successfully!");
       setTimeout(() => setTicketSaveSuccess(""), 5000);
+      return true;
     } catch (error) {
       setTicketSaveError(getApiErrorMessage(error));
+      return false;
     } finally {
       setSavingTicketSettings(false);
     }
+  };
+
+  // Unified autosave runner for Steps 1–8
+  const performAutosave = async (targetStep: number = step): Promise<boolean> => {
+    if (saveInFlightRef.current) {
+      return saveInFlightRef.current;
+    }
+    if (targetStep >= 8 || !accessToken) return true;
+
+    const run = (async () => {
+      setAutosaveStatus("saving");
+      setAutosaveError("");
+      let ok = true;
+      try {
+        if (targetStep <= 4) {
+          ok = await saveChanges();
+        } else if (targetStep === 5) {
+          ok = await saveRegistrationForm();
+        } else if (targetStep === 6) {
+          ok = await saveTicketSettings();
+        } else {
+          // Step 08 (Theme Select placeholder) has no backend fields yet
+          ok = true;
+        }
+        if (ok) {
+          isDirtyRef.current = false;
+          setAutosaveStatus("saved");
+        } else {
+          setAutosaveStatus("error");
+          setAutosaveError("Couldn't save changes");
+        }
+        return ok;
+      } catch (e) {
+        setAutosaveStatus("error");
+        setAutosaveError(getApiErrorMessage(e) || "Couldn't save changes");
+        return false;
+      } finally {
+        saveInFlightRef.current = null;
+      }
+    })();
+
+    saveInFlightRef.current = run;
+    return run;
+  };
+
+  // Debounced autosave (~700ms) on draft changes in Steps 1–8
+  useEffect(() => {
+    if (loadingInitial || step >= 8 || !isDirtyRef.current) return;
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = setTimeout(() => {
+      if (isDirtyRef.current) {
+        void performAutosave(step);
+      }
+    }, 700);
+    return () => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    };
+  }, [draft, step, loadingInitial]);
+
+  // Flush/await autosave before advancing to the next step
+  const handleNextStep = async () => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    const currentStepLabel = STEPS[step]?.label || `Step ${step + 1}`;
+    let ok = true;
+    if (saveInFlightRef.current) {
+      ok = await saveInFlightRef.current;
+    } else if (isDirtyRef.current || (!currentEventId && step < 7)) {
+      ok = await performAutosave(step);
+    }
+    if (!ok) return;
+
+    const nextIdx = Math.min(STEPS.length - 1, step + 1);
+    setStep(nextIdx);
+    setAutosaveStatus("saved");
+    setStepTransitionNote(`${currentStepLabel} saved · Moved to Step ${nextIdx + 1}`);
+    setTimeout(() => setStepTransitionNote(""), 3500);
   };
 
   const publish = async () => {
@@ -640,9 +832,30 @@ export default function CreateEventPage() {
           ...(draft.startTime ? { startTime: `${draft.startTime.slice(0, 10)}T${draft.startTime.slice(11, 16)}:00.000Z` } : {}),
           ...(draft.endTime ? { endTime: `${draft.endTime.slice(0, 10)}T${draft.endTime.slice(11, 16)}:00.000Z` } : {}),
           ...(draft.venue.trim() ? { venue: draft.venue.trim() } : {}),
+          ...(draft.buildingName.trim() ? { buildingName: draft.buildingName.trim() } : {}),
+          ...(draft.capacity && Number(draft.capacity) > 0 ? { capacity: Number(draft.capacity) } : {}),
+          ...(draft.basicRules.trim() ? { basicRules: draft.basicRules.trim() } : {}),
+          ...(draft.meetingLink.trim() && (draft.eventMode === "ONLINE" || draft.eventMode === "HYBRID") ? { meetingLink: draft.meetingLink.trim() } : {}),
+          ...(draft.registrationDeadline ? { registrationDeadline: `${draft.registrationDeadline.slice(0, 10)}T${draft.registrationDeadline.slice(11, 16)}:00.000Z` } : {}),
+          maxScansPerTicket: draft.maxScansPerTicket,
+          eventMode: draft.eventMode,
+          ...(draft.coordinatorName.trim() ? { coordinatorName: draft.coordinatorName.trim() } : {}),
+          ...(draft.coordinatorEmail.trim() ? { coordinatorEmail: draft.coordinatorEmail.trim() } : {}),
+          ...(draft.coordinatorPhone.trim() ? { coordinatorPhone: draft.coordinatorPhone.trim() } : {}),
           ...(draft.communityId ? { communityId: draft.communityId } : {}),
           ...(draft.clubId ? { clubId: draft.clubId } : {}),
-          ...(draft.dayLabels.length > 0 ? { dayLabels: draft.dayLabels } : {}),
+          ...(draft.dayLabels.length > 0 ? {
+            dayLabels: draft.dayLabels.map((dl) => ({
+              dayNumber: dl.dayNumber,
+              ...(dl.title ? { title: dl.title } : {}),
+              ...(dl.date ? { date: dl.date } : {}),
+              ...(dl.startTime ? { startTime: `${dl.startTime.slice(0, 10)}T${dl.startTime.slice(11, 16)}:00.000Z` } : {}),
+              ...(dl.endTime ? { endTime: `${dl.endTime.slice(0, 10)}T${dl.endTime.slice(11, 16)}:00.000Z` } : {}),
+              ...(dl.venue?.trim() ? { venue: dl.venue.trim() } : {}),
+              ...(dl.capacity && dl.capacity > 0 ? { capacity: Number(dl.capacity) } : {}),
+              ...(dl.meetingLink?.trim() && (draft.eventMode === "ONLINE" || draft.eventMode === "HYBRID") ? { meetingLink: dl.meetingLink.trim() } : {}),
+            })),
+          } : {}),
         });
       } else {
         const created = await api.events.create({
@@ -655,6 +868,16 @@ export default function CreateEventPage() {
           ...(draft.startTime ? { startTime: `${draft.startTime.slice(0, 10)}T${draft.startTime.slice(11, 16)}:00.000Z` } : {}),
           ...(draft.endTime ? { endTime: `${draft.endTime.slice(0, 10)}T${draft.endTime.slice(11, 16)}:00.000Z` } : {}),
           ...(draft.venue.trim() ? { venue: draft.venue.trim() } : {}),
+          ...(draft.buildingName.trim() ? { buildingName: draft.buildingName.trim() } : {}),
+          ...(draft.capacity && Number(draft.capacity) > 0 ? { capacity: Number(draft.capacity) } : {}),
+          ...(draft.basicRules.trim() ? { basicRules: draft.basicRules.trim() } : {}),
+          ...(draft.meetingLink.trim() && (draft.eventMode === "ONLINE" || draft.eventMode === "HYBRID") ? { meetingLink: draft.meetingLink.trim() } : {}),
+          ...(draft.registrationDeadline ? { registrationDeadline: `${draft.registrationDeadline.slice(0, 10)}T${draft.registrationDeadline.slice(11, 16)}:00.000Z` } : {}),
+          maxScansPerTicket: draft.maxScansPerTicket,
+          eventMode: draft.eventMode,
+          ...(draft.coordinatorName.trim() ? { coordinatorName: draft.coordinatorName.trim() } : {}),
+          ...(draft.coordinatorEmail.trim() ? { coordinatorEmail: draft.coordinatorEmail.trim() } : {}),
+          ...(draft.coordinatorPhone.trim() ? { coordinatorPhone: draft.coordinatorPhone.trim() } : {}),
           ...(draft.communityId ? { communityId: draft.communityId } : {}),
           ...(draft.clubId ? { clubId: draft.clubId } : {}),
           ...(draft.dayLabels.length > 0 ? { dayLabels: draft.dayLabels } : {}),
@@ -668,6 +891,12 @@ export default function CreateEventPage() {
         const selectedFields = draft.registrationFields.map((field) => ({
           key: field.key,
           required: field.systemMandatory ? true : (field.required ?? false),
+          ...(field.isCustom ? {
+            isCustom: true,
+            label: field.label,
+            inputType: field.inputType,
+            ...(field.options && field.options.length > 0 ? { options: field.options } : {}),
+          } : {}),
         }));
         try {
           await api.events.registrationForm.update(activeEventId, { selectedFields });
@@ -675,52 +904,80 @@ export default function CreateEventPage() {
           await api.events.registrationForm.create(activeEventId, { selectedFields });
         }
 
-        // Save agenda items that don't have an id yet
+        // Save agenda items - create new ones and update existing ones
         for (const item of draft.agenda) {
-          if (!item.id && item.title) {
-            try {
-              await api.events.agenda.create(activeEventId, {
-                title: item.title,
-                description: item.description,
-                startTime: new Date(item.startTime).toISOString(),
-                endTime: item.endTime ? new Date(item.endTime).toISOString() : undefined,
-                displayOrder: item.displayOrder,
-              });
-            } catch { /* non-blocking */ }
-          }
+          if (!item.title?.trim()) continue; // skip blank rows
+
+          // Convert datetime-local format (YYYY-MM-DDTHH:MM) to ISO
+          const convertToISO = (localDT: string) => {
+            if (!localDT) return undefined;
+            // If already in ISO format, return as is
+            if (localDT.includes('Z') || localDT.includes('+')) return localDT;
+            // Otherwise convert from datetime-local to UTC ISO
+            return `${localDT}:00.000Z`;
+          };
+
+          const agendaPayload = {
+            title: item.title,
+            description: item.description,
+            ...(item.sessionType ? { sessionType: item.sessionType } : {}),
+            startTime: convertToISO(item.startTime),
+            endTime: item.endTime ? convertToISO(item.endTime) : undefined,
+            displayOrder: item.displayOrder,
+          };
+
+          try {
+            if (item.id) {
+              await api.events.agenda.update(activeEventId, item.id, agendaPayload);
+            } else {
+              await api.events.agenda.create(activeEventId, agendaPayload);
+            }
+          } catch { /* non-blocking */ }
         }
 
-        // Save speakers that don't have an id yet
+        // Save speakers - create new ones and update existing ones
         for (const speaker of draft.speakers) {
-          if (!speaker.id && speaker.name) {
-            try {
-              await api.events.speakers.create(activeEventId, {
-                name: speaker.name,
-                designation: speaker.designation || undefined,
-                organization: speaker.organization || undefined,
-                bio: speaker.bio || undefined,
-                photoUrl: speaker.photoUrl || undefined,
-                linkedinUrl: speaker.linkedinUrl || undefined,
-                displayOrder: speaker.displayOrder ?? 1,
-              });
-            } catch { /* non-blocking */ }
-          }
+          if (!speaker.name?.trim()) continue; // skip blank rows
+
+          const speakerPayload = {
+            name: speaker.name,
+            designation: speaker.designation || undefined,
+            organization: speaker.organization || undefined,
+            bio: speaker.bio || undefined,
+            photoUrl: speaker.photoUrl || undefined,
+            linkedinUrl: speaker.linkedinUrl || undefined,
+            displayOrder: speaker.displayOrder ?? 1,
+          };
+
+          try {
+            if (speaker.id) {
+              await api.events.speakers.update(activeEventId, speaker.id, speakerPayload);
+            } else {
+              await api.events.speakers.create(activeEventId, speakerPayload);
+            }
+          } catch { /* non-blocking */ }
         }
 
-        // Save sponsors that don't have an id yet
+        // Save sponsors - create new ones and update existing ones
         for (const sponsor of draft.sponsors) {
-          if (!sponsor.id && sponsor.name) {
-            try {
-              await api.events.sponsors.create(activeEventId, {
-                name: sponsor.name,
-                logoUrl: sponsor.logoUrl || undefined,
-                description: sponsor.description || undefined,
-                websiteUrl: sponsor.websiteUrl || undefined,
-                sponsorshipLevel: sponsor.sponsorshipLevel || undefined,
-                displayOrder: sponsor.displayOrder ?? 1,
-              });
-            } catch { /* non-blocking */ }
-          }
+          if (!sponsor.name?.trim()) continue; // skip blank rows
+
+          const sponsorPayload = {
+            name: sponsor.name,
+            logoUrl: sponsor.logoUrl || undefined,
+            description: sponsor.description || undefined,
+            websiteUrl: sponsor.websiteUrl || undefined,
+            sponsorshipLevel: sponsor.sponsorshipLevel || undefined,
+            displayOrder: sponsor.displayOrder ?? 1,
+          };
+
+          try {
+            if (sponsor.id) {
+              await api.events.sponsors.update(activeEventId, sponsor.id, sponsorPayload);
+            } else {
+              await api.events.sponsors.create(activeEventId, sponsorPayload);
+            }
+          } catch { /* non-blocking */ }
         }
 
         // Submit or Resubmit for approval depending on current event status
@@ -730,8 +987,10 @@ export default function CreateEventPage() {
             // The PATCH above already persisted all changes; nothing more to do.
           } else if (eventStatus === "CHANGES_REQUESTED") {
             await api.events.resubmit(activeEventId);
+            setEventStatus("PENDING_APPROVAL");
           } else {
             await api.events.submit(activeEventId);
+            setEventStatus("PENDING_APPROVAL");
           }
         } catch {
           // Non-blocking: may already be submitted
@@ -739,8 +998,8 @@ export default function CreateEventPage() {
       }
 
       setSaved(true);
-      // Redirect to admin events so the new status is visible
-      setTimeout(() => router.push("/admin/events"), 1500);
+      // Redirect to My Events so the new PENDING_APPROVAL status is visible
+      setTimeout(() => router.push("/admin/events"), 1800);
     } catch (error) {
       setPublishError(getApiErrorMessage(error));
     } finally {
@@ -844,7 +1103,19 @@ export default function CreateEventPage() {
           </div>
 
           {/* Main Full-Width Form Container */}
-          <div className="w-full min-w-0">
+          <div
+            className="w-full min-w-0"
+            onBlurCapture={(e) => {
+              const tag = (e.target as HTMLElement)?.tagName;
+              if (step < 8 && isDirtyRef.current && (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT")) {
+                if (debounceTimerRef.current) {
+                  clearTimeout(debounceTimerRef.current);
+                  debounceTimerRef.current = null;
+                }
+                void performAutosave(step);
+              }
+            }}
+          >
             <Squircle cornerRadius={24} cornerSmoothing={1} className="p-5 sm:p-7 min-h-[520px] w-full min-w-0" style={glassStyle}>
               {step === 0 && (
                 <BasicInfo
@@ -868,6 +1139,7 @@ export default function CreateEventPage() {
                   endDate={draft.endDate}
                   defaultStartTime={draft.startTime}
                   defaultEndTime={draft.endTime}
+                  eventId={currentEventId}
                   addAgenda={(dayDate?: string) => {
                     const base = dayDate || draft.startDate || draft.startTime?.slice(0, 10) || new Date().toISOString().split("T")[0];
                     const tp = draft.startTime ? draft.startTime.slice(11, 16) : "09:00";
@@ -880,30 +1152,58 @@ export default function CreateEventPage() {
                   updateAgenda={(index, key, value) =>
                     updateDraft("agenda", draft.agenda.map((item, i) => (i === index ? { ...item, [key]: value } : item)))
                   }
-                  removeAgenda={(index) =>
+                  removeAgenda={async (index) => {
+                    const item = draft.agenda[index];
+                    // If item has an ID, delete it from backend first
+                    if (item.id && currentEventId) {
+                      try {
+                        await api.events.agenda.remove(currentEventId, item.id);
+                      } catch (error) {
+                        console.error("Failed to delete agenda item:", error);
+                        // Show error to user
+                        setDraftSaveError("Failed to delete session. Please try again.");
+                        setTimeout(() => setDraftSaveError(""), 3000);
+                        return; // Don't remove from UI if API call failed
+                      }
+                    }
+                    // Remove from local state
                     updateDraft(
                       "agenda",
                       draft.agenda.filter((_, i) => i !== index).map((item, i) => ({ ...item, displayOrder: i + 1 }))
-                    )
-                  }
+                    );
+                  }}
                 />
               )}
               {step === 3 && (
                 <Speakers
                   speakers={draft.speakers}
+                  eventId={currentEventId}
                   addSpeaker={addSpeaker}
                   updateSpeaker={updateSpeaker}
-                  removeSpeaker={(index) =>
+                  removeSpeaker={async (index) => {
+                    const speaker = draft.speakers[index];
+                    // If speaker has an ID, delete it from backend first
+                    if (speaker.id && currentEventId) {
+                      try {
+                        await api.events.speakers.remove(currentEventId, speaker.id);
+                      } catch (error) {
+                        console.error("Failed to delete speaker:", error);
+                        setDraftSaveError("Failed to delete speaker. Please try again.");
+                        setTimeout(() => setDraftSaveError(""), 3000);
+                        return;
+                      }
+                    }
                     updateDraft(
                       "speakers",
                       draft.speakers.filter((_, i) => i !== index).map((speaker, i) => ({ ...speaker, displayOrder: i + 1 }))
-                    )
-                  }
+                    );
+                  }}
                 />
               )}
               {step === 4 && (
                 <Sponsors
                   sponsors={draft.sponsors}
+                  eventId={currentEventId}
                   addSponsor={() =>
                     updateDraft("sponsors", [
                       ...draft.sponsors,
@@ -913,12 +1213,24 @@ export default function CreateEventPage() {
                   updateSponsor={(index, key, value) =>
                     updateDraft("sponsors", draft.sponsors.map((item, i) => (i === index ? { ...item, [key]: value } : item)))
                   }
-                  removeSponsor={(index) =>
+                  removeSponsor={async (index) => {
+                    const sponsor = draft.sponsors[index];
+                    // If sponsor has an ID, delete it from backend first
+                    if (sponsor.id && currentEventId) {
+                      try {
+                        await api.events.sponsors.remove(currentEventId, sponsor.id);
+                      } catch (error) {
+                        console.error("Failed to delete sponsor:", error);
+                        setDraftSaveError("Failed to delete sponsor. Please try again.");
+                        setTimeout(() => setDraftSaveError(""), 3000);
+                        return;
+                      }
+                    }
                     updateDraft(
                       "sponsors",
                       draft.sponsors.filter((_, i) => i !== index).map((item, i) => ({ ...item, displayOrder: i + 1 }))
-                    )
-                  }
+                    );
+                  }}
                 />
               )}
               {step === 5 && (
@@ -942,84 +1254,80 @@ export default function CreateEventPage() {
                   ticketSaveError={ticketSaveError}
                 />
               )}
-              {step === 7 && <Preview draft={draft} cover={cover} />}
-              {step === 8 && <PublishReview draft={draft} cover={cover} onPublish={publish} publishing={publishing} eventStatus={eventStatus} isExistingLiveEvent={!!(eventStatus === "APPROVED" || eventStatus === "PUBLISHED" || eventStatus === "PENDING_APPROVAL")} />}
+              {step === 7 && <ThemeSelect />}
+              {step === 8 && (
+                <PublishReview
+                  draft={draft}
+                  cover={cover}
+                  onPublish={publish}
+                  publishing={publishing}
+                  eventStatus={eventStatus}
+                  isExistingLiveEvent={!!(eventStatus === "APPROVED" || eventStatus === "PUBLISHED" || eventStatus === "PENDING_APPROVAL")}
+                  onJumpToStep={(idx) => setStep(idx)}
+                  orgName={
+                    draft.communityId
+                      ? availableCommunities.find((c) => c.id === draft.communityId)?.name
+                      : draft.clubId
+                        ? availableClubs.find((c) => c.id === draft.clubId)?.name
+                        : undefined
+                  }
+                />
+              )}
             </Squircle>
           </div>
         </>
       )}
 
       {/* Fixed Bottom Wizard Navigation */}
-      <div className="fixed bottom-0 left-0 md:left-[260px] right-0 z-30 border-t border-[var(--line-soft)] bg-[hsl(0_0%_96%_/_0.95)] backdrop-blur-xl">
+      <div className="fixed bottom-0 left-0 md:left-[260px] right-0 z-40 border-t border-[#E7E2DA] bg-[#FAF8F5]">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
-          <span className="hidden sm:inline text-[0.68rem] text-[var(--col-dim)] font-[family-name:var(--font-mono)]">
-            Step {step + 1} of {STEPS.length} · {STEPS[step]?.label}
-            {draftSaveSuccess && step <= 4 && (
-              <span className="ml-3 text-emerald-600 font-semibold">
-                ✓ Changes saved — you can proceed to the next step
-              </span>
-            )}
-          </span>
-          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-            {/* Save Changes button for steps 0–4 (Basic Info, Details, Agenda, Speakers, Sponsors) */}
-            {step <= 4 && (
-              <button
-                type="button"
-                onClick={saveChanges}
-                disabled={savingDraft}
-                className={`px-4 py-2.5 text-[0.74rem] font-medium rounded-[12px] hover:opacity-90 transition-all font-[family-name:var(--font-ui)] flex items-center gap-1.5 disabled:opacity-50 cursor-pointer ${draftSaveSuccess
-                  ? "bg-emerald-500 text-white"
-                  : "bg-[var(--accent)] text-white"
-                  }`}
-              >
-                {savingDraft ? (
-                  <>
-                    <svg className="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
+          <div className="flex flex-wrap items-center gap-3 text-[0.72rem] text-[#78716C] font-[family-name:var(--font-mono)]">
+            <span className="font-semibold text-[#1C1917]">
+              Step {step + 1} of {STEPS.length} · {STEPS[step]?.label}
+            </span>
+            {step < 8 && (
+              <>
+                {autosaveStatus === "saving" && (
+                  <span className="inline-flex items-center gap-1.5 text-[#57534E]">
+                    <svg className="w-3 h-3 animate-spin" viewBox="0 0 24 24" fill="none">
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
                     </svg>
-                    Saving...
-                  </>
-                ) : draftSaveSuccess ? (
-                  <>
-                    <Check className="w-3.5 h-3.5" />
-                    Saved ✓
-                  </>
-                ) : (
-                  <>
-                    <Check className="w-3.5 h-3.5" />
-                    Save Changes
-                  </>
+                    Saving changes...
+                  </span>
                 )}
-              </button>
+                {autosaveStatus === "saved" && (
+                  <span className="inline-flex items-center gap-1 text-[#15803D] font-medium">
+                    <Check className="w-3 h-3" />
+                    All changes saved
+                  </span>
+                )}
+                {autosaveStatus === "error" && (
+                  <span className="inline-flex items-center gap-1.5 text-red-700 font-medium">
+                    {autosaveError || "Couldn't save changes"} —
+                    <button
+                      type="button"
+                      onClick={() => void performAutosave(step)}
+                      className="underline font-semibold hover:opacity-80 cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                  </span>
+                )}
+                {stepTransitionNote && (
+                  <span className="text-[#C2592B] font-medium">
+                    {stepTransitionNote}
+                  </span>
+                )}
+              </>
             )}
-            {step === 5 && (
-              <button
-                type="button"
-                onClick={saveRegistrationForm}
-                disabled={savingRegistrationForm}
-                className="px-4 py-2.5 text-[0.74rem] font-medium bg-[var(--accent)] text-white rounded-[12px] hover:opacity-90 transition-opacity font-[family-name:var(--font-ui)] flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-              >
-                <Check className="w-3.5 h-3.5" />
-                {savingRegistrationForm ? "Saving..." : "Save Registration Form"}
-              </button>
-            )}
-            {step === 6 && (
-              <button
-                type="button"
-                onClick={saveTicketSettings}
-                disabled={savingTicketSettings}
-                className="px-4 py-2.5 text-[0.74rem] font-medium bg-[var(--accent)] text-white rounded-[12px] hover:opacity-90 transition-opacity font-[family-name:var(--font-ui)] flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-              >
-                <Check className="w-3.5 h-3.5" />
-                {savingTicketSettings ? "Saving..." : "Save Ticket Settings"}
-              </button>
-            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
             {step > 0 && (
               <button
                 type="button"
                 onClick={() => setStep(step - 1)}
-                className="px-4 py-2.5 text-[0.74rem] font-medium text-[var(--col-secondary)] hover:text-[var(--col-primary)] border border-[var(--line)] rounded-[12px] hover:bg-[var(--surface-hover)] transition-colors font-[family-name:var(--font-ui)] cursor-pointer"
+                className="px-4 py-2 text-[0.76rem] font-medium text-[#1C1917] bg-white border border-[#E7E2DA] rounded-[12px] hover:bg-[#F5F0E8] transition-colors font-[family-name:var(--font-ui)] cursor-pointer"
               >
                 Back
               </button>
@@ -1027,17 +1335,18 @@ export default function CreateEventPage() {
             {step < STEPS.length - 1 ? (
               <button
                 type="button"
-                onClick={() => setStep(step + 1)}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-[0.74rem] font-medium bg-[var(--col-primary)] text-[var(--bg)] rounded-[12px] hover:opacity-85 transition-opacity font-[family-name:var(--font-display)] cursor-pointer"
+                onClick={() => void handleNextStep()}
+                disabled={autosaveStatus === "saving"}
+                className="inline-flex items-center gap-2 px-5 py-2 text-[0.76rem] font-semibold bg-[#141413] text-white rounded-[12px] hover:opacity-90 transition-opacity font-[family-name:var(--font-display)] disabled:opacity-50 cursor-pointer"
               >
-                Next Step <ArrowRight className="w-3.5 h-3.5" />
+                {autosaveStatus === "saving" ? "Saving..." : "Next Step"} <ArrowRight className="w-3.5 h-3.5" />
               </button>
             ) : (
               <button
                 type="button"
                 onClick={publish}
                 disabled={publishing || !accessToken}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-[0.74rem] font-medium bg-[var(--accent)] text-white rounded-[12px] hover:opacity-85 transition-opacity font-[family-name:var(--font-display)] disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2 text-[0.76rem] font-semibold bg-[#C2592B] text-white rounded-[12px] hover:opacity-90 transition-opacity font-[family-name:var(--font-display)] disabled:opacity-50 cursor-pointer"
               >
                 {publishing
                   ? "Saving..."
@@ -1055,18 +1364,43 @@ export default function CreateEventPage() {
       </div>
 
       {publishError && (
-        <div className="fixed bottom-20 left-5 z-[300] max-w-sm px-4 py-3 rounded-[12px] bg-[var(--danger-bg)] text-[var(--danger)] text-[0.74rem] font-[family-name:var(--font-ui)] shadow-xl border border-[var(--danger)]/20">
+        <div className="fixed bottom-20 right-6 z-[300] max-w-sm px-4 py-3 rounded-[12px] bg-white text-red-700 text-[0.76rem] font-medium font-[family-name:var(--font-ui)] shadow-xl border border-red-200">
           {publishError}
         </div>
       )}
+
+      {saved && (
+        <div className="fixed inset-0 z-[550] flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-[22px] border border-[var(--line-soft)] bg-white p-6 text-center shadow-2xl space-y-3">
+            <div className="mx-auto w-12 h-12 rounded-full bg-emerald-500/15 text-emerald-600 flex items-center justify-center">
+              <CheckCircle2 className="w-6 h-6" />
+            </div>
+            <h3 className="text-[1.1rem] font-bold text-[var(--col-primary)] font-[family-name:var(--font-display)]">
+              {eventStatus === "PENDING_APPROVAL" ? "Sent for Approval" : "Changes Saved"}
+            </h3>
+            <p className="text-[0.8rem] text-[var(--col-secondary)] font-[family-name:var(--font-ui)]">
+              {eventStatus === "PENDING_APPROVAL"
+                ? "Your event has been submitted and its status is now Pending Approval. Redirecting to My Events..."
+                : "Your event changes have been saved. Redirecting to My Events..."}
+            </p>
+            <button
+              type="button"
+              onClick={() => router.push("/admin/events")}
+              className="mt-2 inline-flex items-center justify-center px-5 py-2.5 rounded-[12px] bg-[var(--accent)] text-white text-[0.78rem] font-semibold font-[family-name:var(--font-display)] hover:opacity-90 transition-opacity cursor-pointer"
+            >
+              Go to My Events
+            </button>
+          </div>
+        </div>
+      )}
       {draftSaveSuccess && (
-        <div className="fixed bottom-20 left-5 z-[300] max-w-sm px-4 py-3 rounded-[12px] bg-[hsl(142_50%_45%_/_0.12)] border border-[hsl(142_50%_45%_/_0.3)] text-[hsl(142_60%_30%)] text-[0.74rem] font-[family-name:var(--font-ui)] shadow-xl flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+        <div className="fixed bottom-20 right-6 z-[300] max-w-sm px-4 py-3 rounded-[12px] bg-white border border-emerald-200 text-[#15803D] text-[0.76rem] font-medium font-[family-name:var(--font-ui)] shadow-xl flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 flex-shrink-0 text-[#15803D]" />
           {draftSaveSuccess}
         </div>
       )}
       {draftSaveError && (
-        <div className="fixed bottom-20 left-5 z-[300] max-w-sm px-4 py-3 rounded-[12px] bg-[var(--danger-bg)] text-[var(--danger)] text-[0.74rem] font-[family-name:var(--font-ui)] shadow-xl border border-[var(--danger)]/20">
+        <div className="fixed bottom-20 right-6 z-[300] max-w-sm px-4 py-3 rounded-[12px] bg-white text-red-700 text-[0.76rem] font-medium font-[family-name:var(--font-ui)] shadow-xl border border-red-200">
           {draftSaveError}
         </div>
       )}
@@ -1180,6 +1514,19 @@ function BasicInfo({
           )}
         </div>
 
+        <Field label="Event mode">
+          <select
+            value={draft.eventMode}
+            onChange={(e) => updateDraft("eventMode", e.target.value as "IN_PERSON" | "ONLINE" | "HYBRID")}
+            className={`${inputClass} cursor-pointer`}
+            style={inputStyle}
+          >
+            <option value="IN_PERSON">In-Person</option>
+            <option value="ONLINE">Online</option>
+            <option value="HYBRID">Hybrid</option>
+          </select>
+        </Field>
+
         <Field label="Event title">
           <input
             value={draft.title}
@@ -1199,27 +1546,86 @@ function BasicInfo({
             rows={4}
           />
         </Field>
-        <Field label="Event Cover Banner (optional)">
+
+        <div className="pt-2 border-t border-[var(--line-soft)] space-y-4">
+          <p className="text-[0.72rem] uppercase tracking-[0.14em] text-[var(--col-dim)] font-[family-name:var(--font-mono)]">
+            Coordinator / Event host (point of contact)
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <Field label="Coordinator / host name">
+              <input
+                value={draft.coordinatorName}
+                onChange={(e) => updateDraft("coordinatorName", e.target.value)}
+                placeholder="e.g. Prof. Aarav Patel"
+                className={inputClass}
+                style={inputStyle}
+              />
+            </Field>
+            <Field label="Coordinator email">
+              <input
+                type="email"
+                value={draft.coordinatorEmail}
+                onChange={(e) => updateDraft("coordinatorEmail", e.target.value)}
+                placeholder="coordinator@paruluniversity.ac.in"
+                className={inputClass}
+                style={inputStyle}
+              />
+            </Field>
+            <Field label="Coordinator phone">
+              <input
+                type="tel"
+                value={draft.coordinatorPhone}
+                onChange={(e) => updateDraft("coordinatorPhone", e.target.value)}
+                placeholder="+91 98765 43210"
+                className={inputClass}
+                style={inputStyle}
+              />
+            </Field>
+          </div>
+        </div>
+
+        <Field label="Event cover banner (optional)">
           <div className="space-y-3">
-            <input
-              type="url"
-              value={draft.bannerUrl}
-              onChange={(e) => {
-                updateDraft("bannerUrl", e.target.value);
-                setCover(e.target.value || null);
+            <label
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                const file = e.dataTransfer.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                  const dataUrl = ev.target?.result as string;
+                  if (dataUrl) {
+                    setCover(dataUrl);
+                    updateDraft("bannerUrl", dataUrl);
+                  }
+                };
+                reader.readAsDataURL(file);
               }}
-              placeholder="Enter banner image URL (https://...)"
-              className={inputClass}
-              style={inputStyle}
-            />
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="text-[0.68rem] uppercase tracking-wider text-[var(--col-dim)] font-[family-name:var(--font-mono)]">
-                Or upload image:
+              className="flex flex-col items-center justify-center w-full rounded-[14px] border-2 border-dashed border-[#E7E2DA] bg-[#FAF8F5]/60 px-6 py-8 text-center cursor-pointer hover:border-[#C2592B] transition-colors"
+            >
+              <Upload className="w-5 h-5 text-[#78716C] mb-2" />
+              <span className="text-[14px] font-semibold text-[#1C1917]">
+                Click to upload or drag and drop
               </span>
-              <label className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-[10px] border border-[var(--line)] bg-[hsl(0_0%_100%_/_0.5)] text-[0.74rem] text-[var(--col-primary)] font-medium cursor-pointer hover:border-[var(--accent)] transition-colors">
-                <Upload className="w-3.5 h-3.5 text-[var(--accent)]" /> Choose Banner File
-                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleCover} className="sr-only" />
-              </label>
+              <span className="mt-1 text-[12px] text-[#78716C]">
+                Any image format or dimensions (PNG, JPG, WEBP, etc.)
+              </span>
+              <input type="file" accept="image/*" onChange={handleCover} className="sr-only" />
+            </label>
+
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={draft.bannerUrl.startsWith("data:") ? "" : draft.bannerUrl}
+                onChange={(e) => {
+                  updateDraft("bannerUrl", e.target.value);
+                  setCover(e.target.value || null);
+                }}
+                placeholder={draft.bannerUrl.startsWith("data:") ? "Local image file uploaded (clear to enter URL)" : "Or paste banner image URL (https://...)"}
+                className={inputClass}
+                style={inputStyle}
+              />
               {(cover || draft.bannerUrl) && (
                 <button
                   type="button"
@@ -1227,15 +1633,16 @@ function BasicInfo({
                     setCover(null);
                     updateDraft("bannerUrl", "");
                   }}
-                  className="text-[0.7rem] text-[var(--danger)] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  className="px-3 py-2.5 rounded-[12px] border border-[#E7E2DA] text-[0.74rem] text-red-600 hover:bg-red-50 inline-flex items-center gap-1 flex-shrink-0 cursor-pointer"
                 >
-                  <Trash2 className="w-3 h-3" /> Remove image
+                  <Trash2 className="w-3.5 h-3.5" /> Remove
                 </button>
               )}
             </div>
+
             {(cover || draft.bannerUrl) && (
-              <div className="relative w-full h-44 rounded-[16px] overflow-hidden border border-[var(--line-soft)] mt-2">
-                <img src={cover || draft.bannerUrl} alt="Event banner preview" className="w-full h-full object-cover" />
+              <div className="relative w-full rounded-[16px] overflow-hidden border border-[#E7E2DA] mt-2">
+                <img src={cover || draft.bannerUrl} alt="Event banner preview" className="w-full h-auto block" />
               </div>
             )}
           </div>
@@ -1257,17 +1664,24 @@ function Details({ draft, updateDraft }: { draft: EventDraft; updateDraft: <K ex
 
   const buildDayLabels = (start: string, end: string, existing: typeof draft.dayLabels) => {
     const total = computeTotalDays(start, end);
-    const titleMap = new Map(existing.map((d) => [d.dayNumber, d.title]));
+    const existingMap = new Map(existing.map((d) => [d.dayNumber, d]));
     return Array.from({ length: total }, (_, i) => {
       const dayNum = i + 1;
+      const prevDay = existingMap.get(dayNum);
       const d = new Date(new Date(`${start}T00:00:00`).getTime() + i * 86400000);
       const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      return { dayNumber: dayNum, title: titleMap.get(dayNum) ?? `Day ${dayNum}`, date: dateStr };
+      return {
+        ...prevDay,
+        dayNumber: dayNum,
+        title: prevDay?.title ?? `Day ${dayNum}`,
+        date: dateStr,
+      };
     });
   };
 
   const totalDays = computeTotalDays(draft.startDate, draft.endDate);
   const isMultiDay = totalDays > 1;
+  const showMeetingLink = draft.eventMode === "ONLINE" || draft.eventMode === "HYBRID";
 
   // ─── handlers ──────────────────────────────────────────────────────────────
   const handleStartDate = (val: string) => {
@@ -1285,13 +1699,13 @@ function Details({ draft, updateDraft }: { draft: EventDraft; updateDraft: <K ex
     updateDraft("dayLabels", buildDayLabels(draft.startDate || val, val, draft.dayLabels));
   };
 
-  const updateDayLabel = (dayNumber: number, title: string) =>
-    updateDraft("dayLabels", draft.dayLabels.map((d) => (d.dayNumber === dayNumber ? { ...d, title } : d)));
+  const updateDayField = (dayNumber: number, patch: Partial<DayLabel>) =>
+    updateDraft("dayLabels", draft.dayLabels.map((d) => (d.dayNumber === dayNumber ? { ...d, ...patch } : d)));
 
   // ─── render ────────────────────────────────────────────────────────────────
   return (
     <div>
-      <StepIntro number="02" title="Date &amp; Venue" description="Specify the schedule and location for your attendees." />
+      <StepIntro number="02" title="Date &amp; Venue" description="Specify the schedule, capacity, rules, and location for your attendees." />
       <div className="space-y-5 mt-7">
 
         {/* ── Start / End date row ── */}
@@ -1335,83 +1749,202 @@ function Details({ draft, updateDraft }: { draft: EventDraft; updateDraft: <K ex
             : "Single-Day Event"}
         </div>
 
-        {/* ── Per-day label inputs (multi-day only) ── */}
-        {isMultiDay && (
-          <div className="space-y-3">
+        {/* ── Multi-Day Separation Cards OR Single-Day Layout ── */}
+        {isMultiDay ? (
+          <div className="space-y-4">
             <label className={labelClass}>
-              Day titles&nbsp;
-              <span
-                className="lowercase tracking-normal text-[var(--col-dim)] font-[family-name:var(--font-ui)]"
-                style={{ fontVariant: "none" }}
-              >
-                (optional — give each day a name)
-              </span>
+              Day-wise schedule &amp; venue
             </label>
-            <div className="space-y-2.5">
-              {draft.dayLabels.map((day) => (
-                <div key={day.dayNumber} className="flex items-center gap-3">
-                  {/* Day pill */}
-                  <span
-                    className="shrink-0 inline-flex items-center justify-center w-[52px] h-[38px] rounded-[10px] text-[0.68rem] font-semibold font-[family-name:var(--font-mono)] tracking-wide"
-                    style={{
-                      background: "hsl(0 0% 100% / 0.6)",
-                      border: "1px solid var(--line-soft)",
-                      color: "var(--accent)",
-                    }}
-                  >
-                    D{day.dayNumber}
-                  </span>
-                  {/* Title input */}
-                  <input
-                    id={`day-label-${day.dayNumber}`}
-                    type="text"
-                    value={day.title ?? ""}
-                    onChange={(e) => updateDayLabel(day.dayNumber, e.target.value)}
-                    placeholder={`e.g. Registration & Keynote`}
-                    className={`${inputClass} flex-1`}
-                    style={inputStyle}
-                  />
-                  {/* Date badge */}
-                  {day.date && (
-                    <span className="shrink-0 text-[0.66rem] text-[var(--col-dim)] font-[family-name:var(--font-mono)] whitespace-nowrap hidden sm:inline">
-                      {new Date(`${day.date}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+            {draft.dayLabels.map((day) => {
+              const dateLabel = day.date
+                ? new Date(`${day.date}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+                : "";
+              const dayDatePrefix = day.date || draft.startDate;
+              return (
+                <div
+                  key={day.dayNumber}
+                  className="p-4 sm:p-5 rounded-[18px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.45)] space-y-4"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-2 text-[0.76rem] font-semibold font-[family-name:var(--font-mono)] text-[var(--accent)]">
+                      Day {day.dayNumber}{dateLabel ? ` — ${dateLabel}` : ""}
                     </span>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="Day title">
+                      <input
+                        id={`day-label-${day.dayNumber}`}
+                        type="text"
+                        value={day.title ?? ""}
+                        onChange={(e) => updateDayField(day.dayNumber, { title: e.target.value })}
+                        placeholder="e.g. Inauguration & Workshops"
+                        className={inputClass}
+                        style={inputStyle}
+                      />
+                    </Field>
+                    <Field label="Day capacity (optional)">
+                      <input
+                        type="number"
+                        min={1}
+                        value={day.capacity ?? ""}
+                        onChange={(e) => updateDayField(day.dayNumber, { capacity: e.target.value ? Number(e.target.value) : undefined })}
+                        placeholder="e.g. 250"
+                        className={inputClass}
+                        style={inputStyle}
+                      />
+                    </Field>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="Start time">
+                      <input
+                        type="time"
+                        value={day.startTime ? day.startTime.slice(11, 16) : ""}
+                        onChange={(e) => updateDayField(day.dayNumber, { startTime: e.target.value ? `${dayDatePrefix}T${e.target.value}` : undefined })}
+                        className={inputClass}
+                        style={inputStyle}
+                      />
+                    </Field>
+                    <Field label="End time">
+                      <input
+                        type="time"
+                        value={day.endTime ? day.endTime.slice(11, 16) : ""}
+                        onChange={(e) => updateDayField(day.dayNumber, { endTime: e.target.value ? `${dayDatePrefix}T${e.target.value}` : undefined })}
+                        className={inputClass}
+                        style={inputStyle}
+                      />
+                    </Field>
+                  </div>
+                  <Field label="Day venue">
+                    <input
+                      value={day.venue ?? ""}
+                      onChange={(e) => updateDayField(day.dayNumber, { venue: e.target.value })}
+                      placeholder="Enter venue or hall for this day"
+                      className={inputClass}
+                      style={inputStyle}
+                    />
+                  </Field>
+                  {showMeetingLink && (
+                    <Field label="Online meeting link">
+                      <input
+                        type="url"
+                        value={day.meetingLink ?? ""}
+                        onChange={(e) => updateDayField(day.dayNumber, { meetingLink: e.target.value })}
+                        placeholder="https://meet.google.com/..."
+                        className={inputClass}
+                        style={inputStyle}
+                      />
+                    </Field>
                   )}
                 </div>
-              ))}
+              );
+            })}
+          </div>
+        ) : (
+          <>
+            {/* ── Start / End time ── */}
+            <div className="grid gap-5 sm:grid-cols-2">
+              <Field label="Start time (optional)">
+                <input
+                  type="time"
+                  value={draft.startTime ? draft.startTime.slice(11, 16) : ""}
+                  onChange={(e) => updateDraft("startTime", e.target.value ? `${draft.startDate}T${e.target.value}` : "")}
+                  className={inputClass}
+                  style={inputStyle}
+                />
+              </Field>
+              <Field label="End time (optional)">
+                <input
+                  type="time"
+                  value={draft.endTime ? draft.endTime.slice(11, 16) : ""}
+                  onChange={(e) => updateDraft("endTime", e.target.value ? `${draft.endDate}T${e.target.value}` : "")}
+                  className={inputClass}
+                  style={inputStyle}
+                />
+              </Field>
             </div>
+
+            <div className="grid gap-5 sm:grid-cols-2">
+              <Field label="Venue (optional)">
+                <input
+                  value={draft.venue}
+                  onChange={(e) => updateDraft("venue", e.target.value)}
+                  placeholder="Enter venue or hall"
+                  className={inputClass}
+                  style={inputStyle}
+                />
+              </Field>
+              <Field label="Building / block name (optional)">
+                <input
+                  value={draft.buildingName}
+                  onChange={(e) => updateDraft("buildingName", e.target.value)}
+                  placeholder="e.g. Tagore Bhavan, Block A"
+                  className={inputClass}
+                  style={inputStyle}
+                />
+              </Field>
+            </div>
+
+            <div className="grid gap-5 sm:grid-cols-2">
+              <Field label="Capacity (optional)">
+                <input
+                  type="number"
+                  min={1}
+                  value={draft.capacity}
+                  onChange={(e) => updateDraft("capacity", e.target.value)}
+                  placeholder="Maximum attendees (e.g. 200)"
+                  className={inputClass}
+                  style={inputStyle}
+                />
+              </Field>
+              {showMeetingLink && (
+                <Field label="Online meeting link">
+                  <input
+                    type="url"
+                    value={draft.meetingLink}
+                    onChange={(e) => updateDraft("meetingLink", e.target.value)}
+                    placeholder="https://meet.google.com/..."
+                    className={inputClass}
+                    style={inputStyle}
+                  />
+                </Field>
+              )}
+            </div>
+          </>
+        )}
+
+        {isMultiDay && (
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field label="Overall building / block name (optional)">
+              <input
+                value={draft.buildingName}
+                onChange={(e) => updateDraft("buildingName", e.target.value)}
+                placeholder="e.g. Main Auditorium Complex"
+                className={inputClass}
+                style={inputStyle}
+              />
+            </Field>
+            <Field label="Overall event capacity (optional)">
+              <input
+                type="number"
+                min={1}
+                value={draft.capacity}
+                onChange={(e) => updateDraft("capacity", e.target.value)}
+                placeholder="e.g. 500"
+                className={inputClass}
+                style={inputStyle}
+              />
+            </Field>
           </div>
         )}
 
-        {/* ── Start / End time ── */}
-        <div className="grid gap-5 sm:grid-cols-2">
-          <Field label="Start time (optional)">
-            <input
-              type="time"
-              value={draft.startTime ? draft.startTime.slice(11, 16) : ""}
-              onChange={(e) => updateDraft("startTime", e.target.value ? `${draft.startDate}T${e.target.value}` : "")}
-              className={inputClass}
-              style={inputStyle}
-            />
-          </Field>
-          <Field label="End time (optional)">
-            <input
-              type="time"
-              value={draft.endTime ? draft.endTime.slice(11, 16) : ""}
-              onChange={(e) => updateDraft("endTime", e.target.value ? `${draft.endDate}T${e.target.value}` : "")}
-              className={inputClass}
-              style={inputStyle}
-            />
-          </Field>
-        </div>
-
-        <Field label="Venue (optional)">
-          <input
-            value={draft.venue}
-            onChange={(e) => updateDraft("venue", e.target.value)}
-            placeholder="Enter venue or location"
-            className={inputClass}
+        <Field label="Basic rules / entry instructions (optional)">
+          <textarea
+            value={draft.basicRules}
+            onChange={(e) => updateDraft("basicRules", e.target.value)}
+            placeholder="e.g. Carry valid Parul University ID card, arrive 15 mins prior, smart casual dress code."
+            className={`${inputClass} resize-none`}
             style={inputStyle}
+            rows={3}
           />
         </Field>
       </div>
@@ -1426,6 +1959,7 @@ function Agenda({
   endDate,
   defaultStartTime,
   defaultEndTime,
+  eventId,
   addAgenda,
   updateAgenda,
   removeAgenda,
@@ -1436,9 +1970,10 @@ function Agenda({
   endDate: string;
   defaultStartTime: string;
   defaultEndTime: string;
+  eventId: string | null;
   addAgenda: (dayDate?: string) => void;
   updateAgenda: (index: number, key: keyof AgendaItem, value: string | number) => void;
-  removeAgenda: (index: number) => void;
+  removeAgenda: (index: number) => Promise<void>;
 }) {
   const [selectedDayIdx, setSelectedDayIdx] = useState(0);
 
@@ -1455,20 +1990,54 @@ function Agenda({
   const isMultiDay = totalDays > 1;
 
   // ── Build the effective day list ─────────────────────────────────────────
-  type DayEntry = { dayNumber: number; title: string; date: string };
+  type DayEntry = { dayNumber: number; title: string; date: string; startTime?: string; endTime?: string };
   const dayEntries: DayEntry[] = isMultiDay
     ? (dayLabels.length > 0
       ? dayLabels.map((d) => ({
         dayNumber: d.dayNumber,
         title: d.title ?? `Day ${d.dayNumber}`,
         date: d.date ?? "",
+        startTime: d.startTime,
+        endTime: d.endTime,
       }))
       : Array.from({ length: totalDays }, (_, i) => {
         const dt = new Date(new Date(`${startDate}T00:00:00`).getTime() + i * 86400000);
         const dateStr = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
         return { dayNumber: i + 1, title: `Day ${i + 1}`, date: dateStr };
       }))
-    : [{ dayNumber: 1, title: "Day 1", date: startDate }];
+    : [{ dayNumber: 1, title: dayLabels[0]?.title || "Day 1", date: startDate, startTime: defaultStartTime, endTime: defaultEndTime }];
+
+  const formatTimeWindow = (s?: string, e?: string) => {
+    const fmt = (iso?: string) => {
+      if (!iso) return "";
+      const timePart = iso.includes("T") ? iso.slice(11, 16) : iso;
+      const [hhStr, mmStr] = timePart.split(":");
+      const hh = Number(hhStr);
+      if (isNaN(hh)) return "";
+      const ampm = hh >= 12 ? "PM" : "AM";
+      const h12 = hh % 12 || 12;
+      return `${String(h12).padStart(2, "0")}:${mmStr || "00"} ${ampm}`;
+    };
+    const a = fmt(s);
+    const b = fmt(e);
+    if (a && b) return `${a} – ${b}`;
+    return a || b || "";
+  };
+
+  const SESSION_TYPES = [
+    "Keynote",
+    "Workshop",
+    "Session",
+    "Expert Talk",
+    "Panel Discussion",
+    "Hands-On Lab / Bootcamp",
+    "Hackathon / Competition",
+    "Q&A / Fireside Chat",
+    "Inauguration / Opening Ceremony",
+    "Break",
+    "Networking / Activity",
+    "Closing / Valedictory Ceremony",
+  ];
 
   // Clamp index
   const safeIdx = Math.min(selectedDayIdx, dayEntries.length - 1);
@@ -1514,6 +2083,11 @@ function Agenda({
                     }`}
                 >
                   <span className="font-bold">Day {day.dayNumber}</span>
+                  {day.title && day.title !== `Day ${day.dayNumber}` && (
+                    <span className={`ml-1.5 ${active ? "text-white/95" : "text-[var(--col-primary)]"}`}>
+                      — {day.title}
+                    </span>
+                  )}
                   {dateShort && (
                     <span className={`ml-1.5 ${active ? "text-white/80" : "text-[var(--col-dim)]"}`}>
                       ({dateShort})
@@ -1534,10 +2108,10 @@ function Agenda({
         </div>
       )}
 
-      {/* Day header (multi-day only) */}
-      {isMultiDay && (
+      {/* Day header (synced from Step 02) */}
+      {(isMultiDay || currentDay.title !== "Day 1" || formatTimeWindow(currentDay.startTime, currentDay.endTime)) && (
         <div
-          className="flex items-center gap-2.5 px-4 py-2.5 rounded-[12px] text-[0.78rem] font-medium font-[family-name:var(--font-ui)] mb-4"
+          className="flex flex-wrap items-center gap-2.5 px-4 py-2.5 rounded-[12px] text-[0.78rem] font-medium font-[family-name:var(--font-ui)] mb-4 mt-4"
           style={{
             background: "var(--info-bg)",
             border: "1px solid hsl(199 89% 65% / 0.35)",
@@ -1545,10 +2119,18 @@ function Agenda({
           }}
         >
           <Calendar className="w-4 h-4 flex-shrink-0" />
-          Agenda for {currentDay.title}
-          {currentDay.date && (
-            <span className="text-[0.68rem] opacity-70 font-[family-name:var(--font-mono)]">
-              ({new Date(`${currentDay.date}T00:00:00`).toLocaleDateString("en", { weekday: "short", day: "numeric", month: "short" })})
+          <span>
+            Day {currentDay.dayNumber}
+            {currentDay.title && currentDay.title !== `Day ${currentDay.dayNumber}` ? ` — ${currentDay.title}` : ""}
+          </span>
+          {(currentDay.date || formatTimeWindow(currentDay.startTime, currentDay.endTime)) && (
+            <span className="text-[0.68rem] opacity-80 font-[family-name:var(--font-mono)]">
+              ({[
+                currentDay.date
+                  ? new Date(`${currentDay.date}T00:00:00`).toLocaleDateString("en", { day: "numeric", month: "short" })
+                  : "",
+                formatTimeWindow(currentDay.startTime, currentDay.endTime),
+              ].filter(Boolean).join(" · ")})
             </span>
           )}
         </div>
@@ -1569,7 +2151,7 @@ function Agenda({
                 {isMultiDay ? `Day ${currentDay.dayNumber} ·` : ""} Session {localIdx + 1}
               </span>
             </div>
-            <div className="grid gap-3 sm:grid-cols-[1fr_100px_36px]">
+            <div className="grid gap-3 sm:grid-cols-[1fr_210px_36px]">
               <input
                 value={item.title}
                 onChange={(e) => updateAgenda(globalIdx, "title", e.target.value)}
@@ -1577,15 +2159,19 @@ function Agenda({
                 className={inputClass}
                 style={inputStyle}
               />
-              <input
-                type="number"
-                min="1"
-                value={item.displayOrder}
-                onChange={(e) => updateAgenda(globalIdx, "displayOrder", Number(e.target.value))}
-                placeholder="Order"
-                className={inputClass}
+              <select
+                value={item.sessionType || ""}
+                onChange={(e) => updateAgenda(globalIdx, "sessionType", e.target.value)}
+                className={`${inputClass} cursor-pointer`}
                 style={inputStyle}
-              />
+              >
+                <option value="">Session Type (optional)</option>
+                {SESSION_TYPES.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
                 onClick={() => removeAgenda(globalIdx)}
@@ -1645,15 +2231,28 @@ function Agenda({
 
 function Speakers({
   speakers,
+  eventId,
   addSpeaker,
   updateSpeaker,
   removeSpeaker,
 }: {
   speakers: Speaker[];
+  eventId: string | null;
   addSpeaker: () => void;
   updateSpeaker: (index: number, key: keyof Speaker, value: string | number) => void;
-  removeSpeaker: (index: number) => void;
+  removeSpeaker: (index: number) => Promise<void>;
 }) {
+  const handleSpeakerFile = (index: number, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const dataUrl = ev.target?.result as string;
+      if (dataUrl) updateSpeaker(index, "photoUrl", dataUrl);
+    };
+    reader.readAsDataURL(file);
+  };
+
   return (
     <div>
       <StepIntro number="04" title="Add Speakers & Guests" description="Highlight distinguished speakers, dignitaries, and mentors." />
@@ -1683,23 +2282,6 @@ function Speakers({
                 style={inputStyle}
               />
               <input
-                type="number"
-                min="1"
-                value={speaker.displayOrder || index + 1}
-                onChange={(e) => updateSpeaker(index, "displayOrder", Number(e.target.value))}
-                placeholder="Enter display order"
-                className={inputClass}
-                style={inputStyle}
-              />
-              <input
-                type="url"
-                value={speaker.photoUrl || ""}
-                onChange={(e) => updateSpeaker(index, "photoUrl", e.target.value)}
-                placeholder="Enter speaker photo URL"
-                className={inputClass}
-                style={inputStyle}
-              />
-              <input
                 type="url"
                 value={speaker.linkedinUrl || ""}
                 onChange={(e) => updateSpeaker(index, "linkedinUrl", e.target.value)}
@@ -1708,6 +2290,42 @@ function Speakers({
                 style={inputStyle}
               />
             </div>
+
+            <div className="space-y-2.5">
+              <label className={labelClass}>Speaker photo (optional)</label>
+              <input
+                type="text"
+                value={(speaker.photoUrl || "").startsWith("data:") ? "" : (speaker.photoUrl || "")}
+                onChange={(e) => updateSpeaker(index, "photoUrl", e.target.value)}
+                placeholder={(speaker.photoUrl || "").startsWith("data:") ? "Local image file uploaded (clear to enter URL)" : "Enter speaker photo URL (https://...)"}
+                className={inputClass}
+                style={inputStyle}
+              />
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-[0.68rem] uppercase tracking-wider text-[var(--col-dim)] font-[family-name:var(--font-mono)]">
+                  Or upload image:
+                </span>
+                <label className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-[10px] border border-[var(--line)] bg-[hsl(0_0%_100%_/_0.5)] text-[0.74rem] text-[var(--col-primary)] font-medium cursor-pointer hover:border-[var(--accent)] transition-colors">
+                  <Upload className="w-3.5 h-3.5 text-[var(--accent)]" /> Choose Photo File
+                  <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => handleSpeakerFile(index, e)} className="sr-only" />
+                </label>
+                {speaker.photoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => updateSpeaker(index, "photoUrl", "")}
+                    className="text-[0.7rem] text-[var(--danger)] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" /> Remove photo
+                  </button>
+                )}
+              </div>
+              {speaker.photoUrl && (
+                <div className="w-24 h-24 rounded-[14px] overflow-hidden border border-[var(--line-soft)] mt-1">
+                  <img src={speaker.photoUrl} alt={speaker.name || "Speaker preview"} className="w-full h-full object-cover" />
+                </div>
+              )}
+            </div>
+
             <textarea
               value={speaker.bio || ""}
               onChange={(e) => updateSpeaker(index, "bio", e.target.value)}
@@ -1739,74 +2357,136 @@ function Speakers({
   );
 }
 
+const SPONSORSHIP_TIERS = [
+  "Title Sponsor",
+  "Diamond",
+  "Platinum",
+  "Gold",
+  "Silver",
+  "Bronze",
+  "Associate / Community Partner",
+];
+
 function Sponsors({
   sponsors,
+  eventId,
   addSponsor,
   updateSponsor,
   removeSponsor,
 }: {
   sponsors: Sponsor[];
+  eventId: string | null;
   addSponsor: () => void;
   updateSponsor: (index: number, key: keyof Sponsor, value: string | number) => void;
-  removeSponsor: (index: number) => void;
+  removeSponsor: (index: number) => Promise<void>;
 }) {
+  const handleSponsorFile = (index: number, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const dataUrl = ev.target?.result as string;
+      if (dataUrl) updateSponsor(index, "logoUrl", dataUrl);
+    };
+    reader.readAsDataURL(file);
+  };
+
   return (
     <div>
       <StepIntro number="05" title="Add Sponsors & Partners" description="Acknowledge event sponsors, brands, and academic partners." />
       <div className="mt-7 space-y-4">
-        {sponsors.map((sponsor, index) => (
-          <div key={index} className="p-4 rounded-[16px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.3)] space-y-3">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <input
-                value={sponsor.name}
-                onChange={(e) => updateSponsor(index, "name", e.target.value)}
-                placeholder="Enter sponsor company name"
-                className={inputClass}
+        {sponsors.map((sponsor, index) => {
+          const currentTier = sponsor.sponsorshipLevel || "";
+          const hasCustomTier = Boolean(currentTier && !SPONSORSHIP_TIERS.includes(currentTier));
+          return (
+            <div key={index} className="p-4 rounded-[16px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.3)] space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <input
+                  value={sponsor.name}
+                  onChange={(e) => updateSponsor(index, "name", e.target.value)}
+                  placeholder="Enter sponsor company name"
+                  className={inputClass}
+                  style={inputStyle}
+                />
+                <select
+                  value={currentTier}
+                  onChange={(e) => updateSponsor(index, "sponsorshipLevel", e.target.value)}
+                  className={`${inputClass} cursor-pointer`}
+                  style={inputStyle}
+                >
+                  <option value="">Select sponsorship tier</option>
+                  {SPONSORSHIP_TIERS.map((tier) => (
+                    <option key={tier} value={tier}>
+                      {tier}
+                    </option>
+                  ))}
+                  {hasCustomTier && <option value={currentTier}>{currentTier}</option>}
+                </select>
+                <input
+                  type="url"
+                  value={sponsor.websiteUrl || ""}
+                  onChange={(e) => updateSponsor(index, "websiteUrl", e.target.value)}
+                  placeholder="Enter sponsor website URL"
+                  className={`${inputClass} sm:col-span-2`}
+                  style={inputStyle}
+                />
+              </div>
+
+              <div className="space-y-2.5">
+                <label className={labelClass}>Sponsor logo (optional)</label>
+                <input
+                  type="text"
+                  value={(sponsor.logoUrl || "").startsWith("data:") ? "" : (sponsor.logoUrl || "")}
+                  onChange={(e) => updateSponsor(index, "logoUrl", e.target.value)}
+                  placeholder={(sponsor.logoUrl || "").startsWith("data:") ? "Local logo file uploaded (clear to enter URL)" : "Enter sponsor logo URL (https://...)"}
+                  className={inputClass}
+                  style={inputStyle}
+                />
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-[0.68rem] uppercase tracking-wider text-[var(--col-dim)] font-[family-name:var(--font-mono)]">
+                    Or upload logo:
+                  </span>
+                  <label className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-[10px] border border-[var(--line)] bg-[hsl(0_0%_100%_/_0.5)] text-[0.74rem] text-[var(--col-primary)] font-medium cursor-pointer hover:border-[var(--accent)] transition-colors">
+                    <Upload className="w-3.5 h-3.5 text-[var(--accent)]" /> Choose Logo File
+                    <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={(e) => handleSponsorFile(index, e)} className="sr-only" />
+                  </label>
+                  {sponsor.logoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => updateSponsor(index, "logoUrl", "")}
+                      className="text-[0.7rem] text-[var(--danger)] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" /> Remove logo
+                    </button>
+                  )}
+                </div>
+                {sponsor.logoUrl && (
+                  <div className="inline-flex items-center justify-center p-2 rounded-[12px] border border-[var(--line-soft)] bg-white/70 mt-1">
+                    <img src={sponsor.logoUrl} alt={sponsor.name || "Sponsor logo preview"} className="max-h-16 w-auto object-contain" />
+                  </div>
+                )}
+              </div>
+
+              <textarea
+                value={sponsor.description || ""}
+                onChange={(e) => updateSponsor(index, "description", e.target.value)}
+                placeholder="Enter sponsor or partner description"
+                className={`${inputClass} resize-none`}
                 style={inputStyle}
+                rows={2}
               />
-              <input
-                value={sponsor.sponsorshipLevel || ""}
-                onChange={(e) => updateSponsor(index, "sponsorshipLevel", e.target.value)}
-                placeholder="Enter sponsorship tier"
-                className={inputClass}
-                style={inputStyle}
-              />
-              <input
-                type="url"
-                value={sponsor.logoUrl || ""}
-                onChange={(e) => updateSponsor(index, "logoUrl", e.target.value)}
-                placeholder="Enter sponsor logo URL"
-                className={inputClass}
-                style={inputStyle}
-              />
-              <input
-                type="url"
-                value={sponsor.websiteUrl || ""}
-                onChange={(e) => updateSponsor(index, "websiteUrl", e.target.value)}
-                placeholder="Enter sponsor website URL"
-                className={inputClass}
-                style={inputStyle}
-              />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => removeSponsor(index)}
+                  className="text-[0.7rem] text-[var(--danger)] hover:underline inline-flex items-center gap-1 font-[family-name:var(--font-ui)] cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" /> Remove partner
+                </button>
+              </div>
             </div>
-            <textarea
-              value={sponsor.description || ""}
-              onChange={(e) => updateSponsor(index, "description", e.target.value)}
-              placeholder="Enter sponsor or partner description"
-              className={`${inputClass} resize-none`}
-              style={inputStyle}
-              rows={2}
-            />
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => removeSponsor(index)}
-                className="text-[0.7rem] text-[var(--danger)] hover:underline inline-flex items-center gap-1 font-[family-name:var(--font-ui)] cursor-pointer"
-              >
-                <Trash2 className="w-3 h-3" /> Remove partner
-              </button>
-            </div>
-          </div>
-        ))}
+          );
+        })}
         <button
           type="button"
           onClick={addSponsor}
@@ -1821,6 +2501,20 @@ function Sponsors({
 
 const REGISTRATION_CATEGORIES = ["SYSTEM", "ACADEMIC", "PERSONAL", "TECHNICAL", "HACKATHON", "WORKSHOP"];
 
+const CUSTOM_FIELD_TYPES = [
+  { value: "TEXT", label: "Text Field" },
+  { value: "TEXTAREA", label: "Text Area" },
+  { value: "RADIO", label: "Radio (Single Choice)" },
+  { value: "DROPDOWN", label: "Dropdown / Select" },
+  { value: "CHECKBOXES", label: "Multiple Choice (Checkboxes)" },
+  { value: "NUMBER", label: "Number" },
+  { value: "DATE", label: "Date" },
+  { value: "URL", label: "URL / Link" },
+  { value: "CONSENT", label: "Single Checkbox / Consent" },
+];
+
+const OPTION_FIELD_TYPES = new Set(["RADIO", "DROPDOWN", "CHECKBOXES"]);
+
 function RegistrationFormBuilder({
   draft,
   updateDraft,
@@ -1831,12 +2525,16 @@ function RegistrationFormBuilder({
 }: {
   draft: EventDraft;
   updateDraft: <K extends keyof EventDraft>(key: K, value: EventDraft[K]) => void;
-  onSaveRegistrationForm: () => Promise<void>;
+  onSaveRegistrationForm: () => Promise<boolean | void>;
   savingRegistrationForm: boolean;
   saveSuccessMessage: string;
   saveErrorMessage: string;
 }) {
   const [selectedCategory, setSelectedCategory] = useState<string>("ACADEMIC");
+  const [customLabel, setCustomLabel] = useState("");
+  const [customType, setCustomType] = useState("TEXT");
+  const [customOptions, setCustomOptions] = useState<string[]>([""]);
+  const [customFieldError, setCustomFieldError] = useState("");
 
   const selectedKeys = new Set(draft.registrationFields.map((field) => field.key));
   const choices = REGISTRATION_FIELD_LIBRARY.filter(
@@ -1846,6 +2544,39 @@ function RegistrationFormBuilder({
   const addField = (field: RegistrationField) => {
     if (selectedKeys.has(field.key)) return;
     updateDraft("registrationFields", [...draft.registrationFields, { ...field, required: false }]);
+  };
+
+  const addCustomField = () => {
+    setCustomFieldError("");
+    const trimmed = customLabel.trim();
+    if (!trimmed) {
+      setCustomFieldError("Please enter a custom field name.");
+      return;
+    }
+    const needsOptions = OPTION_FIELD_TYPES.has(customType);
+    const cleanedOptions = customOptions.map((o) => o.trim()).filter(Boolean);
+    if (needsOptions && cleanedOptions.length === 0) {
+      setCustomFieldError("Please add at least one choice option.");
+      return;
+    }
+    const slugKey = trimmed.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 32);
+    const key = `CUSTOM_${slugKey || "FIELD"}_${Date.now().toString(36).toUpperCase()}`;
+    updateDraft("registrationFields", [
+      ...draft.registrationFields,
+      {
+        key,
+        label: trimmed,
+        category: "CUSTOM",
+        inputType: customType,
+        systemMandatory: false,
+        required: false,
+        isCustom: true,
+        ...(needsOptions ? { options: cleanedOptions } : {}),
+      },
+    ]);
+    setCustomLabel("");
+    setCustomType("TEXT");
+    setCustomOptions([""]);
   };
 
   const removeField = (key: string) => {
@@ -1864,12 +2595,14 @@ function RegistrationFormBuilder({
     );
   };
 
+  const maxDeadline = draft.endTime || (draft.endDate ? `${draft.endDate}T23:59` : "");
+
   return (
     <div className="w-full min-w-0">
       <StepIntro
         number="06"
         title="Custom Registration Form"
-        description="Design the registration form attendees will fill out to register for this event on the public page."
+        description="Set the registration deadline and design the form attendees will fill out."
       />
 
       {saveSuccessMessage && (
@@ -1885,72 +2618,198 @@ function RegistrationFormBuilder({
         </div>
       )}
 
-      <div className="mt-6 grid grid-cols-1 xl:grid-cols-[330px_minmax(0,1fr)] gap-6 items-start w-full min-w-0">
-        {/* Left Column: Field Library */}
-        <div className="rounded-[18px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.45)] p-5 min-w-0">
-          <div className="mb-4">
-            <label className={labelClass}>Field Category</label>
-            <select
-              value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
+      {/* Registration Last Date & Time */}
+      <div className="mt-6 rounded-[18px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.45)] p-5">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Registration last date (optional)">
+            <input
+              type="date"
+              value={draft.registrationDeadline ? draft.registrationDeadline.slice(0, 10) : ""}
+              max={draft.endDate || undefined}
+              onChange={(e) => {
+                const d = e.target.value;
+                if (!d) {
+                  updateDraft("registrationDeadline", "");
+                } else {
+                  const t = draft.registrationDeadline ? draft.registrationDeadline.slice(11, 16) : "23:59";
+                  updateDraft("registrationDeadline", `${d}T${t || "23:59"}`);
+                }
+              }}
               className={inputClass}
               style={inputStyle}
-            >
-              {REGISTRATION_CATEGORIES.map((category) => (
-                <option key={category} value={category}>
-                  {category}
-                </option>
-              ))}
-            </select>
+            />
+          </Field>
+          <Field label="Registration last time (optional)">
+            <input
+              type="time"
+              value={draft.registrationDeadline ? draft.registrationDeadline.slice(11, 16) : ""}
+              onChange={(e) => {
+                const t = e.target.value;
+                const d = draft.registrationDeadline ? draft.registrationDeadline.slice(0, 10) : (draft.endDate || draft.startDate);
+                if (d && t) {
+                  updateDraft("registrationDeadline", `${d}T${t}`);
+                }
+              }}
+              className={inputClass}
+              style={inputStyle}
+            />
+          </Field>
+        </div>
+        {maxDeadline && draft.registrationDeadline && draft.registrationDeadline > maxDeadline && (
+          <p className="mt-2 text-[0.72rem] text-[var(--danger)] font-[family-name:var(--font-ui)]">
+            Registration deadline cannot exceed the event end date/time ({maxDeadline.replace("T", " ")}).
+          </p>
+        )}
+      </div>
+
+      <div className="mt-6 grid grid-cols-1 xl:grid-cols-[340px_minmax(0,1fr)] gap-6 items-start w-full min-w-0">
+        {/* Left Column: Field Library + Custom Fields Builder */}
+        <div className="space-y-5 min-w-0">
+          <div className="rounded-[18px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.45)] p-5 min-w-0">
+            <div className="mb-4">
+              <label className={labelClass}>Field Category</label>
+              <select
+                value={selectedCategory}
+                onChange={(e) => setSelectedCategory(e.target.value)}
+                className={inputClass}
+                style={inputStyle}
+              >
+                {REGISTRATION_CATEGORIES.map((category) => (
+                  <option key={category} value={category}>
+                    {category}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <p className="text-[0.68rem] text-[var(--col-dim)] uppercase tracking-wider font-[family-name:var(--font-mono)] mb-3">
+              Available {selectedCategory} Fields
+            </p>
+
+            <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
+              {choices.map((field) => {
+                const isAdded = selectedKeys.has(field.key);
+                return (
+                  <div
+                    key={field.key}
+                    className={`rounded-[14px] border p-3 transition-all ${isAdded
+                      ? "border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.3)] opacity-60"
+                      : "border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.7)] hover:border-[var(--accent)]"
+                      }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[0.76rem] font-semibold text-[var(--col-primary)] font-[family-name:var(--font-ui)] truncate">
+                          {field.label}
+                        </div>
+                        <div className="mt-0.5 text-[0.62rem] uppercase tracking-[0.08em] text-[var(--col-dim)] font-[family-name:var(--font-mono)]">
+                          {field.inputType}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isAdded}
+                        onClick={() => addField(field)}
+                        className={`inline-flex h-7 w-7 items-center justify-center rounded-[8px] border transition-all cursor-pointer ${isAdded
+                          ? "border-[var(--line-soft)] text-[var(--col-dim)] cursor-not-allowed"
+                          : "border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white"
+                          }`}
+                        title={isAdded ? "Already in form" : "Add to registration form"}
+                      >
+                        {isAdded ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+              {choices.length === 0 && (
+                <div className="p-6 text-center text-[0.74rem] text-[var(--col-dim)]">
+                  {selectedCategory === "SYSTEM"
+                    ? "All system mandatory fields are permanently enabled on the right."
+                    : "No additional fields in this category."}
+                </div>
+              )}
+            </div>
           </div>
 
-          <p className="text-[0.68rem] text-[var(--col-dim)] uppercase tracking-wider font-[family-name:var(--font-mono)] mb-3">
-            Available {selectedCategory} Fields
-          </p>
+          {/* Custom Fields Builder Card */}
+          <div className="rounded-[18px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.45)] p-5 space-y-3.5 min-w-0">
+            <p className="text-[0.68rem] uppercase tracking-[0.14em] text-[var(--col-dim)] font-[family-name:var(--font-mono)]">
+              Custom Fields
+            </p>
+            <Field label="Custom field name / label">
+              <input
+                value={customLabel}
+                onChange={(e) => setCustomLabel(e.target.value)}
+                placeholder="e.g. T-Shirt Size or Dietary Preference"
+                className={inputClass}
+                style={inputStyle}
+              />
+            </Field>
+            <Field label="Field type">
+              <select
+                value={customType}
+                onChange={(e) => setCustomType(e.target.value)}
+                className={`${inputClass} cursor-pointer`}
+                style={inputStyle}
+              >
+                {CUSTOM_FIELD_TYPES.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
 
-          <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
-            {choices.map((field) => {
-              const isAdded = selectedKeys.has(field.key);
-              return (
-                <div
-                  key={field.key}
-                  className={`rounded-[14px] border p-3 transition-all ${isAdded
-                    ? "border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.3)] opacity-60"
-                    : "border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.7)] hover:border-[var(--accent)]"
-                    }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[0.76rem] font-semibold text-[var(--col-primary)] font-[family-name:var(--font-ui)] truncate">
-                        {field.label}
-                      </div>
-                      <div className="mt-0.5 text-[0.62rem] uppercase tracking-[0.08em] text-[var(--col-dim)] font-[family-name:var(--font-mono)]">
-                        {field.inputType}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isAdded}
-                      onClick={() => addField(field)}
-                      className={`inline-flex h-7 w-7 items-center justify-center rounded-[8px] border transition-all cursor-pointer ${isAdded
-                        ? "border-[var(--line-soft)] text-[var(--col-dim)] cursor-not-allowed"
-                        : "border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white"
-                        }`}
-                      title={isAdded ? "Already in form" : "Add to registration form"}
-                    >
-                      {isAdded ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                    </button>
+            {OPTION_FIELD_TYPES.has(customType) && (
+              <div className="space-y-2">
+                <label className={labelClass}>Choice options</label>
+                {customOptions.map((opt, oIdx) => (
+                  <div key={oIdx} className="flex items-center gap-2">
+                    <input
+                      value={opt}
+                      onChange={(e) => {
+                        const next = [...customOptions];
+                        next[oIdx] = e.target.value;
+                        setCustomOptions(next);
+                      }}
+                      placeholder={`Option ${oIdx + 1}`}
+                      className={inputClass}
+                      style={inputStyle}
+                    />
+                    {customOptions.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomOptions(customOptions.filter((_, i) => i !== oIdx))}
+                        className="p-2 rounded-[10px] text-[var(--danger)] hover:bg-[var(--danger-bg)] cursor-pointer"
+                        title="Remove option"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
-                </div>
-              );
-            })}
-            {choices.length === 0 && (
-              <div className="p-6 text-center text-[0.74rem] text-[var(--col-dim)]">
-                {selectedCategory === "SYSTEM"
-                  ? "All system mandatory fields are permanently enabled on the right."
-                  : "No additional fields in this category."}
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setCustomOptions([...customOptions, ""])}
+                  className="text-[0.72rem] text-[var(--accent)] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" /> Add option
+                </button>
               </div>
             )}
+
+            {customFieldError && (
+              <p className="text-[0.72rem] text-[var(--danger)]">{customFieldError}</p>
+            )}
+
+            <button
+              type="button"
+              onClick={addCustomField}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-[12px] border border-dashed border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent)]/10 text-[0.76rem] font-semibold font-[family-name:var(--font-ui)] transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add Field
+            </button>
           </div>
         </div>
 
@@ -1970,52 +2829,64 @@ function RegistrationFormBuilder({
             </span>
           </div>
 
-          <div className="space-y-2.5 max-h-[500px] overflow-y-auto pr-1">
+          <div className="space-y-2.5 max-h-[600px] overflow-y-auto pr-1">
             {draft.registrationFields.map((field, index) => (
-              <div
-                key={field.key}
-                className="flex items-center justify-between gap-3 rounded-[12px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.75)] px-3.5 py-2.5 shadow-sm min-w-0"
-              >
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                  <span className="w-5 h-5 rounded-full flex items-center justify-center border border-[var(--accent)] text-[0.62rem] text-[var(--accent)] font-[family-name:var(--font-mono)] flex-shrink-0">
-                    {index + 1}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[0.76rem] font-semibold text-[var(--col-primary)] font-[family-name:var(--font-ui)] truncate">
-                        {field.label}
-                      </span>
-                      {field.systemMandatory ? (
-                        <span className="rounded px-1.5 py-0.5 text-[0.52rem] font-bold bg-[var(--accent)]/15 text-[var(--accent)] font-[family-name:var(--font-mono)]">
-                          SYSTEM REQUIRED
+              <div key={field.key} className="flex items-center gap-2 min-w-0">
+                <div className="flex items-center justify-between gap-3 rounded-[12px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.75)] px-3.5 py-2.5 shadow-sm min-w-0 flex-1">
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <span className="w-5 h-5 rounded-full flex items-center justify-center border border-[var(--accent)] text-[0.62rem] text-[var(--accent)] font-[family-name:var(--font-mono)] flex-shrink-0">
+                      {index + 1}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[0.76rem] font-semibold text-[var(--col-primary)] font-[family-name:var(--font-ui)] truncate">
+                          {field.label}
                         </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => toggleRequired(field.key)}
-                          className={`rounded px-1.5 py-0.5 text-[0.52rem] font-bold transition-colors font-[family-name:var(--font-mono)] cursor-pointer ${field.required
-                            ? "bg-[var(--accent)] text-white"
-                            : "bg-[hsl(0_0%_90%)] text-[var(--col-dim)] hover:bg-[hsl(0_0%_80%)]"
-                            }`}
-                        >
-                          {field.required ? "REQUIRED" : "OPTIONAL"}
-                        </button>
-                      )}
-                    </div>
-                    <div className="text-[0.6rem] text-[var(--col-dim)] uppercase tracking-[0.08em] font-[family-name:var(--font-mono)]">
-                      {field.category} · {field.inputType}
+                      </div>
+                      <div className="text-[0.6rem] text-[var(--col-dim)] uppercase tracking-[0.08em] font-[family-name:var(--font-mono)]">
+                        {field.category} · {field.inputType}
+                        {field.options && field.options.length > 0 ? ` (${field.options.join(", ")})` : ""}
+                      </div>
                     </div>
                   </div>
+
+                  {/* Inline Required / Optional Toggle Switch */}
+                  {field.systemMandatory ? (
+                    <span className="rounded px-2 py-0.5 text-[0.54rem] font-bold bg-[var(--accent)]/15 text-[var(--accent)] font-[family-name:var(--font-mono)] flex-shrink-0">
+                      REQUIRED
+                    </span>
+                  ) : (
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      <span className="text-[0.62rem] font-[family-name:var(--font-mono)] uppercase text-[var(--col-dim)]">
+                        {field.required ? "Required" : "Optional"}
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(field.required)}
+                        onClick={() => toggleRequired(field.key)}
+                        className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer ${field.required ? "bg-[var(--accent)]" : "bg-[hsl(0_0%_78%)]"
+                          }`}
+                        title={field.required ? "Required — click to make Optional" : "Optional — click to make Required"}
+                      >
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${field.required ? "translate-x-[18px]" : "translate-x-[3px]"
+                            }`}
+                        />
+                      </button>
+                    </div>
+                  )}
                 </div>
 
+                {/* External Trash / Dustbin Icon outside right edge */}
                 {!field.systemMandatory && (
                   <button
                     type="button"
                     onClick={() => removeField(field.key)}
-                    className="rounded-[8px] border border-[var(--line-soft)] text-[var(--danger)] hover:bg-[var(--danger-bg)] p-1.5 transition-colors flex-shrink-0 cursor-pointer"
-                    title="Remove field"
+                    className="rounded-[10px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.65)] text-[var(--danger)] hover:bg-[var(--danger-bg)] p-2 transition-colors flex-shrink-0 cursor-pointer"
+                    title="Delete field"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 )}
               </div>
@@ -2040,7 +2911,7 @@ function TicketsAndVolunteersStep({
   draft: EventDraft;
   updateDraft: <K extends keyof EventDraft>(key: K, value: EventDraft[K]) => void;
   eventId: string | null;
-  saveTicketSettings: () => Promise<void>;
+  saveTicketSettings: () => Promise<boolean | void>;
   savingTicketSettings: boolean;
   ticketSaveSuccess: string;
   ticketSaveError: string;
@@ -2050,6 +2921,12 @@ function TicketsAndVolunteersStep({
   const [volunteers, setVolunteers] = useState<Volunteer[]>(draft.volunteers || []);
   const [volunteerError, setVolunteerError] = useState("");
   const [volunteerSuccess, setVolunteerSuccess] = useState("");
+  const [suggestions, setSuggestions] = useState<Array<{ id: string; fullName: string; email: string; enrollmentNumber?: string | null; ugNumber?: string | null }>>([]);
+  const [searching, setSearching] = useState(false);
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkInput, setBulkInput] = useState("");
+  const [notFoundList, setNotFoundList] = useState<string[]>([]);
+  const volunteerInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadVolunteers = async (id: string) => {
     try {
@@ -2067,23 +2944,83 @@ function TicketsAndVolunteersStep({
     }
   }, [eventId]);
 
-  const handleAssignVolunteer = async () => {
-    if (!volunteerInput.trim()) return;
+  // Debounced typeahead search (Enrollment No. / UG No. / Email ID only)
+  useEffect(() => {
+    if (!eventId || !volunteerInput.trim() || volunteerInput.includes(",") || volunteerInput.includes(";")) {
+      setSuggestions([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const res = await api.events.volunteers.search(eventId, volunteerInput.trim());
+        const assignedUserIds = new Set(volunteers.map((v) => v.userId));
+        setSuggestions(res.filter((u) => !assignedUserIds.has(u.id)));
+      } catch {
+        setSuggestions([]);
+      } finally {
+        setSearching(false);
+      }
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [volunteerInput, eventId, volunteers]);
+
+  const handleAssignVolunteer = async (overrideIdentifier?: string) => {
+    const raw = (overrideIdentifier ?? volunteerInput).trim();
+    if (!raw) return;
     if (!eventId) {
       setVolunteerError("Please click 'Save Ticket Settings' first to create the event draft before assigning volunteers.");
       return;
     }
+
+    const parts = raw.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 1) {
+      await handleBatchAssign(parts);
+      setVolunteerInput("");
+      setSuggestions([]);
+      return;
+    }
+
     setAssigning(true);
     setVolunteerError("");
     setVolunteerSuccess("");
 
     try {
-      const added = await api.events.volunteers.assign(eventId, volunteerInput.trim());
-      setVolunteers((prev) => [added, ...prev]);
-      updateDraft("volunteers", [added, ...volunteers]);
-      setVolunteerSuccess(`Assigned ${added.user?.fullName || volunteerInput} as volunteer!`);
+      const added = await api.events.volunteers.assign(eventId, raw);
+      const next = [added, ...volunteers];
+      setVolunteers(next);
+      updateDraft("volunteers", next);
+      setVolunteerSuccess(`Assigned ${added.user?.fullName || raw} as volunteer!`);
       setVolunteerInput("");
+      setSuggestions([]);
+      volunteerInputRef.current?.focus();
       setTimeout(() => setVolunteerSuccess(""), 4000);
+    } catch (e) {
+      setVolunteerError(getApiErrorMessage(e));
+    } finally {
+      setAssigning(false);
+    }
+  };
+
+  const handleBatchAssign = async (identifiers: string[]) => {
+    if (!eventId || identifiers.length === 0) return;
+    setAssigning(true);
+    setVolunteerError("");
+    setVolunteerSuccess("");
+    setNotFoundList([]);
+    try {
+      const res = await api.events.volunteers.assignBatch(eventId, identifiers);
+      if (res.added.length > 0) {
+        const next = [...res.added, ...volunteers];
+        setVolunteers(next);
+        updateDraft("volunteers", next);
+        setVolunteerSuccess(`Assigned ${res.added.length} volunteer(s) successfully.`);
+        setTimeout(() => setVolunteerSuccess(""), 4000);
+      }
+      if (res.notFound.length > 0) {
+        setNotFoundList(res.notFound);
+      }
+      setBulkInput("");
     } catch (e) {
       setVolunteerError(getApiErrorMessage(e));
     } finally {
@@ -2224,6 +3161,40 @@ function TicketsAndVolunteersStep({
             )}
           </div>
 
+          {/* Scan Mode Card */}
+          <div className="rounded-[18px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.45)] p-5">
+            <div className="flex items-center gap-2 mb-2">
+              <QrCode className="w-4 h-4 text-[var(--accent)]" />
+              <h4 className="text-[0.84rem] font-bold text-[var(--col-primary)] font-[family-name:var(--font-display)]">
+                Ticket Scan Mode
+              </h4>
+            </div>
+            <p className="text-[0.74rem] text-[var(--col-secondary)] font-[family-name:var(--font-ui)] mb-3.5">
+              Choose whether an attendee QR pass allows a single entry or re-entry (up to 2 scans).
+            </p>
+            <div className="inline-flex rounded-[12px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.65)] p-1 gap-1">
+              {[
+                { val: 1 as const, label: "1 · Single Scan" },
+                { val: 2 as const, label: "2 · Multiple Scans" },
+              ].map((opt) => {
+                const active = draft.maxScansPerTicket === opt.val;
+                return (
+                  <button
+                    key={opt.val}
+                    type="button"
+                    onClick={() => updateDraft("maxScansPerTicket", opt.val)}
+                    className={`px-3.5 py-2 rounded-[9px] text-[0.74rem] font-semibold font-[family-name:var(--font-ui)] transition-all cursor-pointer ${active
+                      ? "bg-[var(--accent)] text-white shadow-sm"
+                      : "text-[var(--col-secondary)] hover:text-[var(--col-primary)]"
+                      }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Scanner Visible Fields Privacy Card */}
           <div className="rounded-[18px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.45)] p-5">
             <div className="flex items-center gap-2 mb-3">
@@ -2233,27 +3204,37 @@ function TicketsAndVolunteersStep({
               </h4>
             </div>
             <p className="text-[0.74rem] text-[var(--col-secondary)] font-[family-name:var(--font-ui)] mb-4">
-              Select which attendee registration fields appear on the volunteer's scanner screen when a QR pass is scanned:
+              All mandatory fields from Step 06 are automatically surfaced so volunteers can verify required attendee details at check-in:
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[220px] overflow-y-auto pr-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[240px] overflow-y-auto pr-1">
               {draft.registrationFields.map((field) => {
-                const isChecked = (draft.scannedFieldsConfig || []).includes(field.key);
+                const isMandatory = Boolean(field.systemMandatory || field.required);
+                const isChecked = isMandatory || (draft.scannedFieldsConfig || []).includes(field.key);
                 return (
                   <label
                     key={field.key}
-                    className={`flex items-center gap-2.5 p-2.5 rounded-[10px] border cursor-pointer text-[0.76rem] font-medium transition-all ${isChecked
-                      ? "border-[var(--accent)]/40 bg-[var(--accent)]/10 text-[var(--col-primary)]"
-                      : "border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.6)] text-[var(--col-secondary)]"
+                    className={`flex items-center justify-between gap-2 p-2.5 rounded-[10px] border text-[0.76rem] font-medium transition-all ${isMandatory ? "cursor-default" : "cursor-pointer"
+                      } ${isChecked
+                        ? "border-[var(--accent)]/40 bg-[var(--accent)]/10 text-[var(--col-primary)]"
+                        : "border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.6)] text-[var(--col-secondary)]"
                       }`}
                   >
-                    <input
-                      type="checkbox"
-                      checked={isChecked}
-                      onChange={() => toggleScannedField(field.key)}
-                      className="accent-[var(--accent)] rounded"
-                    />
-                    <span className="truncate">{field.label}</span>
+                    <span className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        disabled={isMandatory}
+                        onChange={() => !isMandatory && toggleScannedField(field.key)}
+                        className="accent-[var(--accent)] rounded"
+                      />
+                      <span className="truncate">{field.label}</span>
+                    </span>
+                    {isMandatory && (
+                      <span className="text-[0.56rem] font-[family-name:var(--font-mono)] uppercase text-[var(--accent)] flex-shrink-0">
+                        Required
+                      </span>
+                    )}
                   </label>
                 );
               })}
@@ -2263,34 +3244,122 @@ function TicketsAndVolunteersStep({
 
         {/* Right: Volunteer Assignment Card */}
         <div className="rounded-[18px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.45)] p-5 space-y-4">
-          <div className="flex items-center gap-2 mb-1">
-            <Users className="w-4 h-4 text-[var(--accent)]" />
-            <h4 className="text-[0.84rem] font-bold text-[var(--col-primary)] font-[family-name:var(--font-display)]">
-              Assigned Student Volunteers ({volunteers.length})
-            </h4>
-          </div>
-          <p className="text-[0.74rem] text-[var(--col-secondary)] font-[family-name:var(--font-ui)]">
-            Grant scanning privileges to specific students using their university email or user ID. They will see the <strong>Event Scanner</strong> in their sidebar.
-          </p>
-
-          <div className="flex gap-2">
-            <input
-              type="text"
-              placeholder="Enter student email or ID..."
-              value={volunteerInput}
-              onChange={(e) => setVolunteerInput(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), handleAssignVolunteer())}
-              className="flex-1 px-3.5 py-2.5 rounded-[12px] bg-white border border-[var(--line-soft)] text-[0.8rem] text-[var(--col-primary)] outline-none focus:border-[var(--accent)]"
-            />
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <div className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-[var(--accent)]" />
+              <h4 className="text-[0.84rem] font-bold text-[var(--col-primary)] font-[family-name:var(--font-display)]">
+                Assigned Student Volunteers ({volunteers.length})
+              </h4>
+            </div>
             <button
               type="button"
-              onClick={handleAssignVolunteer}
-              disabled={assigning || !volunteerInput.trim()}
-              className="px-4 py-2.5 rounded-[12px] bg-[var(--col-primary)] text-white text-[0.76rem] font-bold hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer font-[family-name:var(--font-display)]"
+              onClick={() => setBulkMode((v) => !v)}
+              className="text-[0.7rem] font-semibold text-[var(--accent)] hover:underline cursor-pointer font-[family-name:var(--font-ui)]"
             >
-              {assigning ? "Adding..." : "Add Volunteer"}
+              {bulkMode ? "Single Typeahead" : "Bulk Paste IDs"}
             </button>
           </div>
+          <p className="text-[0.74rem] text-[var(--col-secondary)] font-[family-name:var(--font-ui)]">
+            Search or paste <strong>Enrollment / University IDs or Email IDs</strong> only. They will see the <strong>Event Scanner</strong> in their sidebar.
+          </p>
+
+          {!bulkMode ? (
+            <div className="relative">
+              <div className="flex gap-2">
+                <input
+                  ref={volunteerInputRef}
+                  type="text"
+                  placeholder="Type Enrollment / UG No. or Email ID..."
+                  value={volunteerInput}
+                  onChange={(e) => setVolunteerInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      if (suggestions.length > 0) {
+                        handleAssignVolunteer(suggestions[0].email);
+                      } else {
+                        handleAssignVolunteer();
+                      }
+                    }
+                  }}
+                  className="flex-1 px-3.5 py-2.5 rounded-[12px] bg-white border border-[var(--line-soft)] text-[0.8rem] text-[var(--col-primary)] outline-none focus:border-[var(--accent)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleAssignVolunteer()}
+                  disabled={assigning || !volunteerInput.trim()}
+                  className="px-4 py-2.5 rounded-[12px] bg-[var(--col-primary)] text-white text-[0.76rem] font-bold hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer font-[family-name:var(--font-display)]"
+                >
+                  {assigning ? "Adding..." : "Add"}
+                </button>
+              </div>
+
+              {(searching || suggestions.length > 0) && (
+                <div className="mt-1.5 rounded-[12px] border border-[var(--line-soft)] bg-white shadow-lg max-h-56 overflow-y-auto divide-y divide-[var(--line-soft)]">
+                  {searching && suggestions.length === 0 && (
+                    <div className="px-3.5 py-2.5 text-[0.74rem] text-[var(--col-dim)]">Searching...</div>
+                  )}
+                  {suggestions.map((u) => (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() => handleAssignVolunteer(u.email)}
+                      className="w-full text-left px-3.5 py-2.5 hover:bg-[var(--accent)]/10 transition-colors cursor-pointer"
+                    >
+                      <div className="text-[0.78rem] font-semibold text-[var(--col-primary)] font-[family-name:var(--font-ui)]">
+                        {u.fullName}
+                      </div>
+                      <div className="text-[0.68rem] text-[var(--col-dim)] font-[family-name:var(--font-mono)]">
+                        {[u.enrollmentNumber || u.ugNumber, u.email].filter(Boolean).join(" · ")}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <textarea
+                value={bulkInput}
+                onChange={(e) => setBulkInput(e.target.value)}
+                placeholder="Paste multiple Enrollment / University IDs or Email IDs separated by commas, semicolons, or new lines..."
+                rows={3}
+                className={`${inputClass} resize-none`}
+                style={inputStyle}
+              />
+              <button
+                type="button"
+                disabled={assigning || !bulkInput.trim()}
+                onClick={() => {
+                  const parts = bulkInput.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean);
+                  handleBatchAssign(parts);
+                }}
+                className="w-full px-4 py-2.5 rounded-[12px] bg-[var(--col-primary)] text-white text-[0.76rem] font-bold hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer font-[family-name:var(--font-display)]"
+              >
+                {assigning ? "Assigning Batch..." : "Assign Pasted Volunteers"}
+              </button>
+            </div>
+          )}
+
+          {notFoundList.length > 0 && (
+            <div className="p-3 rounded-[12px] border border-[var(--danger)]/30 bg-[var(--danger-bg)] space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[0.72rem] font-bold text-[var(--danger)] font-[family-name:var(--font-mono)] uppercase">
+                  Not Found ({notFoundList.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setNotFoundList([])}
+                  className="text-[0.68rem] text-[var(--danger)] hover:underline cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+              <p className="text-[0.72rem] text-[var(--danger)] font-[family-name:var(--font-mono)] break-all">
+                {notFoundList.join(", ")}
+              </p>
+            </div>
+          )}
 
           {volunteerSuccess && (
             <p className="text-[0.74rem] text-emerald-600 font-medium">{volunteerSuccess}</p>
@@ -2346,148 +3415,24 @@ function TicketsAndVolunteersStep({
   );
 }
 
-function Preview({ draft, cover }: { draft: EventDraft; cover: string | null }) {
-  const bannerSrc = cover || draft.bannerUrl;
-
+function ThemeSelect() {
   return (
     <div className="space-y-6">
-      <StepIntro number="07" title="Preview Your Event" description="Complete review of how attendees and reviewers will see this event." />
-
-      {/* Banner & Header */}
-      <div className="overflow-hidden rounded-[20px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.55)]">
-        {bannerSrc ? (
-          <div className="w-full h-48 sm:h-64 overflow-hidden relative">
-            <img src={bannerSrc} alt="Event cover preview" className="w-full h-full object-cover" />
-          </div>
-        ) : (
-          <div className="h-44 flex flex-col items-center justify-center bg-[hsl(25_65%_45%_/_0.08)]">
-            <FileImage className="w-10 h-10 text-[var(--accent)] opacity-60 mb-2" />
-            <span className="text-[0.72rem] text-[var(--col-dim)] font-[family-name:var(--font-mono)]">NO BANNER IMAGE PROVIDED</span>
-          </div>
-        )}
-
-        <div className="p-6">
-          <h2 className="text-[1.4rem] font-bold text-[var(--col-primary)] font-[family-name:var(--font-display)]">
-            {draft.title || "Untitled event"}
-          </h2>
-          <p className="mt-2 text-[0.84rem] leading-relaxed text-[var(--col-secondary)] font-[family-name:var(--font-ui)] whitespace-pre-line">
-            {draft.description || "No description provided."}
-          </p>
-
-          <div className="mt-5 flex flex-wrap gap-4 text-[0.74rem] text-[var(--col-secondary)] font-[family-name:var(--font-ui)] pt-4 border-t border-[var(--line-soft)]">
-            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--col-primary)]">
-              <Calendar className="w-3.5 h-3.5 text-[var(--accent)]" /> {draft.eventDate}
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-[var(--accent)]" />
-              {draft.startTime.split("T")[1] || "09:00"} — {draft.endTime.split("T")[1] || "17:00"}
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <MapPin className="w-3.5 h-3.5 text-[var(--accent)]" /> {draft.venue || "Venue not specified"}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Agenda Timeline Preview */}
-      {draft.agenda.length > 0 && (
-        <div className="rounded-[20px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.55)] p-6">
-          <h3 className="text-[0.72rem] uppercase tracking-[0.16em] text-[var(--col-dim)] font-[family-name:var(--font-mono)] mb-4">
-            Event Agenda ({draft.agenda.length} sessions)
-          </h3>
-          <div className="space-y-3">
-            {draft.agenda.map((item, i) => (
-              <div key={i} className="flex gap-4 p-3.5 rounded-[12px] bg-[hsl(0_0%_100%_/_0.6)] border border-[var(--line-soft)]">
-                <div className="flex flex-col items-center w-6 flex-shrink-0">
-                  <span className="w-5 h-5 rounded-full bg-[var(--accent)] text-white text-[0.6rem] font-bold flex items-center justify-center font-[family-name:var(--font-mono)]">
-                    {i + 1}
-                  </span>
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-[0.82rem] font-semibold text-[var(--col-primary)] font-[family-name:var(--font-display)]">
-                      {item.title || "Untitled Session"}
-                    </p>
-                    <span className="text-[0.66rem] text-[var(--col-dim)] font-[family-name:var(--font-mono)]">
-                      {item.startTime ? item.startTime.replace("T", " ") : "TBD"}
-                    </span>
-                  </div>
-                  {item.description && (
-                    <p className="text-[0.74rem] text-[var(--col-secondary)] mt-1 font-[family-name:var(--font-ui)]">
-                      {item.description}
-                    </p>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Speakers Preview */}
-      {draft.speakers.length > 0 && (
-        <div className="rounded-[20px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.55)] p-6">
-          <h3 className="text-[0.72rem] uppercase tracking-[0.16em] text-[var(--col-dim)] font-[family-name:var(--font-mono)] mb-4">
-            Featured Speakers ({draft.speakers.length})
-          </h3>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {draft.speakers.map((s, i) => (
-              <div key={i} className="p-4 rounded-[14px] bg-[hsl(0_0%_100%_/_0.6)] border border-[var(--line-soft)]">
-                {s.photoUrl ? (
-                  <img src={s.photoUrl} alt={s.name} className="w-12 h-12 rounded-full object-cover mb-2.5" />
-                ) : (
-                  <div className="w-12 h-12 rounded-full bg-[var(--col-primary)] text-white flex items-center justify-center text-[0.75rem] font-bold mb-2.5">
-                    {s.name ? s.name.slice(0, 2).toUpperCase() : "SP"}
-                  </div>
-                )}
-                <p className="text-[0.82rem] font-semibold text-[var(--col-primary)] font-[family-name:var(--font-display)]">{s.name}</p>
-                {s.designation && <p className="text-[0.72rem] text-[var(--col-secondary)] font-[family-name:var(--font-ui)]">{s.designation}</p>}
-                {s.organization && <p className="text-[0.66rem] text-[var(--col-dim)] font-[family-name:var(--font-ui)]">{s.organization}</p>}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Sponsors Preview */}
-      {draft.sponsors.length > 0 && (
-        <div className="rounded-[20px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.55)] p-6">
-          <h3 className="text-[0.72rem] uppercase tracking-[0.16em] text-[var(--col-dim)] font-[family-name:var(--font-mono)] mb-4">
-            Partners & Sponsors ({draft.sponsors.length})
-          </h3>
-          <div className="flex flex-wrap gap-3">
-            {draft.sponsors.map((s, i) => (
-              <div key={i} className="flex items-center gap-3 p-3 rounded-[12px] bg-[hsl(0_0%_100%_/_0.6)] border border-[var(--line-soft)]">
-                {s.logoUrl && <img src={s.logoUrl} alt={s.name} className="w-7 h-7 object-contain rounded" />}
-                <div>
-                  <p className="text-[0.76rem] font-semibold text-[var(--col-primary)] font-[family-name:var(--font-display)]">{s.name}</p>
-                  {s.sponsorshipLevel && <p className="text-[0.62rem] text-[var(--accent)] font-[family-name:var(--font-mono)]">{s.sponsorshipLevel}</p>}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Registration Form Fields Preview */}
-      <div className="rounded-[20px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.55)] p-6">
-        <h3 className="text-[0.72rem] uppercase tracking-[0.16em] text-[var(--col-dim)] font-[family-name:var(--font-mono)] mb-4">
-          Configured Registration Form ({draft.registrationFields.length} fields)
+      <StepIntro
+        number="08"
+        title="Theme Select"
+        description="Choose a visual theme and layout preset for your public event page."
+      />
+      <div className="rounded-[20px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.55)] p-8 text-center space-y-3">
+        <span className="inline-flex items-center px-3 py-1 rounded-full text-[0.64rem] font-bold uppercase tracking-[0.14em] bg-[var(--accent)]/12 text-[var(--accent)] font-[family-name:var(--font-mono)]">
+          Upcoming Feature
+        </span>
+        <h3 className="text-[1.05rem] font-bold text-[var(--col-primary)] font-[family-name:var(--font-display)]">
+          Custom Event Themes Coming Soon
         </h3>
-        <div className="grid gap-2.5 sm:grid-cols-2">
-          {draft.registrationFields.map((field, i) => (
-            <div key={field.key} className="flex items-center justify-between p-3 rounded-[10px] bg-[hsl(0_0%_100%_/_0.6)] border border-[var(--line-soft)]">
-              <div className="flex items-center gap-2">
-                <span className="text-[0.66rem] font-bold text-[var(--accent)] font-[family-name:var(--font-mono)]">#{i + 1}</span>
-                <span className="text-[0.76rem] font-medium text-[var(--col-primary)]">{field.label}</span>
-              </div>
-              <span className={`text-[0.56rem] font-bold px-2 py-0.5 rounded font-[family-name:var(--font-mono)] ${field.systemMandatory || field.required ? "bg-[var(--accent)]/15 text-[var(--accent)]" : "bg-[hsl(0_0%_90%)] text-[var(--col-dim)]"
-                }`}>
-                {field.systemMandatory ? "SYSTEM" : field.required ? "REQUIRED" : "OPTIONAL"}
-              </span>
-            </div>
-          ))}
-        </div>
+        <p className="max-w-md mx-auto text-[0.8rem] text-[var(--col-secondary)] font-[family-name:var(--font-ui)] leading-relaxed">
+          Visual theme selection and custom styling presets are currently in development and will be available here soon. Click <strong>Next Step</strong> below to review your complete event summary, preview the live webpage, and submit.
+        </p>
       </div>
     </div>
   );
@@ -2500,6 +3445,8 @@ function PublishReview({
   publishing,
   eventStatus,
   isExistingLiveEvent,
+  onJumpToStep,
+  orgName,
 }: {
   draft: EventDraft;
   cover: string | null;
@@ -2507,9 +3454,10 @@ function PublishReview({
   publishing: boolean;
   eventStatus: string | null;
   isExistingLiveEvent: boolean;
+  onJumpToStep: (stepIndex: number) => void;
+  orgName?: string;
 }) {
   const isResubmit = eventStatus === "CHANGES_REQUESTED";
-  // Determine the label and description for the primary action button
   const buttonLabel = isExistingLiveEvent
     ? "Save Changes"
     : isResubmit
@@ -2522,9 +3470,24 @@ function PublishReview({
       : "Submitting Event...";
   const [showPreview, setShowPreview] = useState(false);
 
+  const missingWarnings: string[] = [];
+  if (!draft.title.trim()) missingWarnings.push("Event title is missing (Step 01).");
+  if ((draft.eventMode === "IN_PERSON" || draft.eventMode === "HYBRID") && !draft.venue.trim() && draft.dayLabels.every((d) => !d.venue?.trim())) {
+    missingWarnings.push("Venue is not specified (Step 02).");
+  }
+  if ((draft.eventMode === "ONLINE" || draft.eventMode === "HYBRID") && !draft.meetingLink.trim() && draft.dayLabels.every((d) => !d.meetingLink?.trim())) {
+    missingWarnings.push("Online meeting link is not specified (Step 02).");
+  }
+  if (!draft.coordinatorName.trim() && !draft.coordinatorEmail.trim()) {
+    missingWarnings.push("Coordinator / Event Host contact is not filled (Step 01).");
+  }
+
+  const isMultiDay = draft.dayLabels.length > 1 || (draft.startDate && draft.endDate && draft.endDate > draft.startDate);
+  const bannerSrc = cover || draft.bannerUrl;
+
   return (
     <>
-      {/* ── Inline Webpage Preview Modal ────────────────────────────────────── */}
+      {/* ── Inline Webpage Preview Modal (matches /events/[slug] UI) ──────── */}
       {showPreview && (
         <div className="fixed inset-0 z-[500] flex flex-col bg-[var(--bg)]">
           {/* Preview top bar */}
@@ -2539,10 +3502,10 @@ function PublishReview({
             <div className="flex items-center gap-3">
               <div className="w-2 h-2 rounded-full bg-[var(--accent)]" />
               <span className="text-[0.74rem] font-semibold text-[var(--col-primary)] font-[family-name:var(--font-display)]">
-                Webpage Preview
+                Live Webpage Preview
               </span>
               <span className="text-[0.62rem] text-[var(--col-dim)] font-[family-name:var(--font-mono)] hidden sm:inline">
-                This is how attendees will see the event
+                Exact layout of /events/[slug]
               </span>
             </div>
             <button
@@ -2555,129 +3518,55 @@ function PublishReview({
             </button>
           </div>
 
-          {/* Scrollable preview content */}
+          {/* Scrollable preview content matching /events/[slug] */}
           <div className="flex-1 overflow-y-auto">
-            <div className="mx-auto max-w-[1100px] px-4 py-8 md:px-8">
-              {/* Banner */}
-              {(cover || draft.bannerUrl) ? (
-                <div className="relative rounded-[24px] overflow-hidden mb-8 border border-[var(--line-soft)] shadow-md aspect-[21/9] max-h-[340px] w-full bg-slate-900">
-                  <img src={cover || draft.bannerUrl} alt={draft.title} className="w-full h-full object-cover" />
-                </div>
-              ) : (
-                <Squircle cornerRadius={24} cornerSmoothing={1} className="w-full min-h-[180px] mb-8 flex items-center justify-center"
-                  style={{ background: "linear-gradient(135deg, #182238 0%, #0d131f 100%)" }}>
-                  <span className="text-[0.8rem] uppercase tracking-[0.18em] text-white/40 font-[family-name:var(--font-mono)]">No Banner</span>
-                </Squircle>
-              )}
-
-              {/* Title + meta */}
-              <h1 className="text-[clamp(1.7rem,3.5vw,2.5rem)] font-extrabold leading-[1.15] tracking-[-0.03em] text-[var(--col-primary)] font-[family-name:var(--font-display)] mb-3">
-                {draft.title || "Untitled Event"}
-              </h1>
-
-              {/* Info chips */}
-              <div className="flex flex-wrap gap-4 mb-6 text-[0.8rem] text-[var(--col-secondary)] font-[family-name:var(--font-ui)]">
-                <span className="inline-flex items-center gap-1.5"><Calendar className="w-3.5 h-3.5 text-[var(--accent)]" />{draft.eventDate}</span>
-                {draft.startTime && <span className="inline-flex items-center gap-1.5"><Clock className="w-3.5 h-3.5 text-[var(--accent)]" />{draft.startTime.split("T")[1] || "09:00"}{draft.endTime ? ` — ${draft.endTime.split("T")[1]}` : ""}</span>}
-                {draft.venue && <span className="inline-flex items-center gap-1.5"><MapPin className="w-3.5 h-3.5 text-[var(--accent)]" />{draft.venue}</span>}
-              </div>
-
-              <div className="grid gap-6 lg:grid-cols-[1fr_320px] items-start">
-                <div className="space-y-6">
-                  {/* About */}
-                  <Squircle cornerRadius={22} cornerSmoothing={1} className="p-7 bg-white/75 shadow-sm border border-slate-100">
-                    <h2 className="text-[1.1rem] font-bold text-[#CC5F1C] font-[family-name:var(--font-display)] mb-3">About the Event</h2>
-                    <p className="text-[0.86rem] text-slate-600 leading-[1.8] font-[family-name:var(--font-ui)] whitespace-pre-line">
-                      {draft.description || "No description provided."}
-                    </p>
-                  </Squircle>
-
-                  {/* Agenda */}
-                  {draft.agenda.length > 0 && (
-                    <Squircle cornerRadius={22} cornerSmoothing={1} className="p-7 bg-white/75 shadow-sm border border-slate-100">
-                      <h2 className="text-[1.1rem] font-bold text-[#CC5F1C] font-[family-name:var(--font-display)] mb-4">Schedule</h2>
-                      <div className="space-y-4">
-                        {draft.agenda.map((item, i) => (
-                          <div key={i} className="flex items-start gap-4 pb-4 border-b border-slate-100 last:border-b-0 last:pb-0">
-                            <div className="w-10 text-center flex-shrink-0">
-                              <span className="text-[0.58rem] font-bold uppercase text-[#CC5F1C] font-[family-name:var(--font-mono)]">DAY</span>
-                              <span className="block text-[1.1rem] font-bold text-slate-800 font-[family-name:var(--font-display)]">{i + 1}</span>
-                            </div>
-                            <div className="min-w-0 flex-1 pt-0.5 border-l border-slate-100 pl-4">
-                              <p className="text-[0.88rem] font-bold text-slate-900 font-[family-name:var(--font-display)]">{item.title}</p>
-                              {item.description && <p className="text-[0.76rem] text-slate-500 mt-1 font-[family-name:var(--font-ui)]">{item.description}</p>}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </Squircle>
-                  )}
-
-                  {/* Speakers */}
-                  {draft.speakers.length > 0 && (
-                    <Squircle cornerRadius={22} cornerSmoothing={1} className="p-7 bg-white/75 shadow-sm border border-slate-100">
-                      <h2 className="text-[1.1rem] font-bold text-[#CC5F1C] font-[family-name:var(--font-display)] mb-4">Speakers & Guests</h2>
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        {draft.speakers.map((s, i) => (
-                          <div key={i} className="flex items-center gap-3 p-3 rounded-[14px] bg-white border border-slate-100">
-                            {s.photoUrl
-                              ? <img src={s.photoUrl} alt={s.name} className="w-10 h-10 rounded-full object-cover flex-shrink-0" />
-                              : <div className="w-10 h-10 rounded-full bg-slate-700 text-white text-[0.68rem] font-bold flex items-center justify-center flex-shrink-0">{(s.name || "SP").slice(0, 2).toUpperCase()}</div>
-                            }
-                            <div className="min-w-0">
-                              <p className="text-[0.82rem] font-semibold text-slate-900 font-[family-name:var(--font-display)] truncate">{s.name}</p>
-                              {s.designation && <p className="text-[0.68rem] text-slate-500 truncate font-[family-name:var(--font-ui)]">{s.designation}{s.organization ? ` · ${s.organization}` : ""}</p>}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </Squircle>
-                  )}
-
-                  {/* Sponsors */}
-                  {draft.sponsors.length > 0 && (
-                    <Squircle cornerRadius={22} cornerSmoothing={1} className="p-7 bg-white/75 shadow-sm border border-slate-100">
-                      <h2 className="text-[1.1rem] font-bold text-[#CC5F1C] font-[family-name:var(--font-display)] mb-4">Sponsors & Partners</h2>
-                      <div className="flex flex-wrap gap-3">
-                        {draft.sponsors.map((s, i) => (
-                          <div key={i} className="flex items-center gap-2.5 px-4 py-2.5 rounded-[12px] bg-white border border-slate-100 shadow-sm">
-                            {s.logoUrl && <img src={s.logoUrl} alt={s.name} className="w-6 h-6 object-contain rounded" />}
-                            <div>
-                              <p className="text-[0.74rem] font-semibold text-slate-900 font-[family-name:var(--font-display)]">{s.name}</p>
-                              {s.sponsorshipLevel && <p className="text-[0.58rem] text-[var(--accent)] font-[family-name:var(--font-mono)]">{s.sponsorshipLevel}</p>}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </Squircle>
-                  )}
-                </div>
-
-                {/* Registration sidebar */}
-                <div>
-                  <Squircle cornerRadius={24} cornerSmoothing={1} className="p-6 shadow-xl text-white"
-                    style={{ background: "linear-gradient(145deg, #CC5F1C 0%, #A84E16 100%)" }}>
-                    <p className="text-[0.62rem] font-bold uppercase tracking-[0.14em] text-white/75 font-[family-name:var(--font-mono)] mb-4">Register for this event</p>
-                    <div className="space-y-3 mb-6">
-                      <div className="flex items-center gap-3"><Calendar className="w-4 h-4 text-white/70 flex-shrink-0" /><span className="text-[0.86rem] font-bold text-white">{draft.eventDate}</span></div>
-                      {draft.venue && <div className="flex items-center gap-3"><MapPin className="w-4 h-4 text-white/70 flex-shrink-0" /><span className="text-[0.86rem] font-bold text-white truncate">{draft.venue}</span></div>}
-                    </div>
-                    <div className="w-full py-3 rounded-[12px] bg-white text-[#CC5F1C] text-[0.82rem] font-bold text-center font-[family-name:var(--font-display)]">
-                      Register Now (Preview)
-                    </div>
-                    <p className="text-[0.62rem] text-white/50 text-center mt-3 font-[family-name:var(--font-ui)]">Form has {draft.registrationFields.length} fields</p>
-                  </Squircle>
-                </div>
-              </div>
-            </div>
+            <PUVerseClassicTemplate
+              event={{
+                id: "preview",
+                title: draft.title || "Untitled Event",
+                description: draft.description,
+                bannerUrl: bannerSrc || undefined,
+                eventDate: draft.eventDate,
+                startDate: draft.startDate,
+                endDate: draft.endDate,
+                startTime: draft.startTime,
+                endTime: draft.endTime,
+                venue: draft.venue,
+                buildingName: draft.buildingName,
+                capacity: draft.capacity ? Number(draft.capacity) : undefined,
+                basicRules: draft.basicRules,
+                meetingLink: draft.meetingLink,
+                registrationDeadline: draft.registrationDeadline || undefined,
+                eventMode: draft.eventMode,
+                coordinatorName: draft.coordinatorName,
+                coordinatorEmail: draft.coordinatorEmail,
+                coordinatorPhone: draft.coordinatorPhone,
+                organizer: orgName,
+                days: draft.dayLabels.map((d) => ({
+                  id: String(d.dayNumber),
+                  dayNumber: d.dayNumber,
+                  date: d.date || draft.startDate,
+                  title: d.title,
+                  startTime: d.startTime,
+                  endTime: d.endTime,
+                  venue: d.venue,
+                  capacity: d.capacity,
+                  meetingLink: d.meetingLink,
+                  isAttendanceActive: true,
+                })),
+              }}
+              agenda={draft.agenda}
+              speakers={draft.speakers}
+              sponsors={draft.sponsors}
+              isPreview={true}
+            />
           </div>
         </div>
       )}
 
       <div className="space-y-6">
         <div className="flex items-start justify-between gap-4 flex-wrap">
-          <StepIntro number="08" title={isExistingLiveEvent ? "Review & Save Changes" : "Review & Submit for Approval"} description="Verify all event details and registration configuration before publishing." />
-          {/* Preview Webpage button — top-left of review card */}
+          <StepIntro number="09" title={isExistingLiveEvent ? "Review & Save Changes" : "Review & Submit for Approval"} description="Verify all fields across Steps 01–07 and preview the live event page before publishing." />
           <button
             type="button"
             onClick={() => setShowPreview(true)}
@@ -2688,51 +3577,102 @@ function PublishReview({
           </button>
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="p-4 rounded-[16px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.5)]">
-            <p className="text-[0.62rem] uppercase tracking-[0.14em] text-[var(--col-dim)] font-[family-name:var(--font-mono)] mb-1">Event Title</p>
-            <p className="text-[0.88rem] font-bold text-[var(--col-primary)] font-[family-name:var(--font-display)]">{draft.title || "Untitled"}</p>
+        {missingWarnings.length > 0 && (
+          <div className="p-4 rounded-[16px] border border-amber-500/35 bg-amber-500/10 space-y-1">
+            <p className="text-[0.74rem] font-bold text-amber-800 font-[family-name:var(--font-display)]">Pre-Submission Checks</p>
+            <ul className="list-disc list-inside text-[0.74rem] text-amber-700 space-y-0.5 font-[family-name:var(--font-ui)]">
+              {missingWarnings.map((w, i) => <li key={i}>{w}</li>)}
+            </ul>
           </div>
-          <div className="p-4 rounded-[16px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.5)]">
-            <p className="text-[0.62rem] uppercase tracking-[0.14em] text-[var(--col-dim)] font-[family-name:var(--font-mono)] mb-1">Date & Location</p>
-            <p className="text-[0.82rem] font-medium text-[var(--col-primary)]">{draft.eventDate} · {draft.venue || "No venue"}</p>
-          </div>
-        </div>
+        )}
 
-        <div className="p-4 rounded-[16px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.5)] space-y-3">
-          <h4 className="text-[0.74rem] uppercase tracking-[0.14em] text-[var(--col-dim)] font-[family-name:var(--font-mono)]">
-            Configuration Overview
-          </h4>
-          <div className="grid gap-2 sm:grid-cols-4 text-[0.76rem]">
-            <div className="p-3 rounded-[10px] bg-[hsl(0_0%_100%_/_0.6)]">
-              <span className="text-[var(--col-dim)] block text-[0.62rem]">AGENDA</span>
-              <span className="font-bold text-[var(--col-primary)]">{draft.agenda.length} items</span>
+        {/* Complete Steps 01–07 Summary */}
+        <div className="space-y-4">
+          {/* Step 01 */}
+          <div className="p-4 rounded-[16px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.5)] space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[0.68rem] uppercase tracking-[0.14em] text-[var(--accent)] font-[family-name:var(--font-mono)] font-bold">Step 01 · Basic Info</span>
+              <button type="button" onClick={() => onJumpToStep(0)} className="text-[0.7rem] text-[var(--accent)] hover:underline cursor-pointer">Edit</button>
             </div>
-            <div className="p-3 rounded-[10px] bg-[hsl(0_0%_100%_/_0.6)]">
-              <span className="text-[var(--col-dim)] block text-[0.62rem]">SPEAKERS</span>
-              <span className="font-bold text-[var(--col-primary)]">{draft.speakers.length} speakers</span>
+            <p className="text-[0.84rem] font-bold text-[var(--col-primary)]">{draft.title || "Untitled"} <span className="font-normal text-[var(--col-dim)]">({draft.eventMode.replace("_", " ")})</span></p>
+            {orgName && <p className="text-[0.74rem] text-[var(--col-secondary)]">Organization: {orgName}</p>}
+            {(draft.coordinatorName || draft.coordinatorEmail || draft.coordinatorPhone) && (
+              <p className="text-[0.74rem] text-[var(--col-secondary)]">
+                Coordinator: {[draft.coordinatorName, draft.coordinatorEmail, draft.coordinatorPhone].filter(Boolean).join(" · ")}
+              </p>
+            )}
+          </div>
+
+          {/* Step 02 */}
+          <div className="p-4 rounded-[16px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.5)] space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[0.68rem] uppercase tracking-[0.14em] text-[var(--accent)] font-[family-name:var(--font-mono)] font-bold">Step 02 · Date &amp; Venue</span>
+              <button type="button" onClick={() => onJumpToStep(1)} className="text-[0.7rem] text-[var(--accent)] hover:underline cursor-pointer">Edit</button>
             </div>
-            <div className="p-3 rounded-[10px] bg-[hsl(0_0%_100%_/_0.6)]">
-              <span className="text-[var(--col-dim)] block text-[0.62rem]">SPONSORS</span>
-              <span className="font-bold text-[var(--col-primary)]">{draft.sponsors.length} sponsors</span>
+            <p className="text-[0.8rem] text-[var(--col-primary)]">
+              {isMultiDay ? `${draft.startDate} to ${draft.endDate} (${draft.dayLabels.length} days)` : `${draft.startDate} (${draft.startTime?.slice(11, 16) || "09:00"} – ${draft.endTime?.slice(11, 16) || "17:00"})`}
+            </p>
+            <p className="text-[0.74rem] text-[var(--col-secondary)]">
+              Venue: {draft.venue || "Not specified"}{draft.buildingName ? ` (${draft.buildingName})` : ""} · Capacity: {draft.capacity || "Unlimited"}
+            </p>
+            {draft.meetingLink && <p className="text-[0.74rem] text-[var(--col-secondary)] truncate">Meeting Link: {draft.meetingLink}</p>}
+            {draft.basicRules && <p className="text-[0.74rem] text-[var(--col-secondary)]">Rules: {draft.basicRules}</p>}
+          </div>
+
+          {/* Steps 03, 04, 05 */}
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="p-4 rounded-[16px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.5)]">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[0.64rem] uppercase tracking-[0.12em] text-[var(--col-dim)] font-[family-name:var(--font-mono)]">Step 03 · Agenda</span>
+                <button type="button" onClick={() => onJumpToStep(2)} className="text-[0.68rem] text-[var(--accent)] hover:underline cursor-pointer">Edit</button>
+              </div>
+              <p className="text-[0.86rem] font-bold text-[var(--col-primary)]">{draft.agenda.length} session(s)</p>
             </div>
-            <div className="p-3 rounded-[10px] bg-[hsl(0_0%_100%_/_0.6)]">
-              <span className="text-[var(--col-dim)] block text-[0.62rem]">FORM FIELDS</span>
-              <span className="font-bold text-[var(--accent)]">{draft.registrationFields.length} active fields</span>
+            <div className="p-4 rounded-[16px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.5)]">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[0.64rem] uppercase tracking-[0.12em] text-[var(--col-dim)] font-[family-name:var(--font-mono)]">Step 04 · Speakers</span>
+                <button type="button" onClick={() => onJumpToStep(3)} className="text-[0.68rem] text-[var(--accent)] hover:underline cursor-pointer">Edit</button>
+              </div>
+              <p className="text-[0.86rem] font-bold text-[var(--col-primary)]">{draft.speakers.length} speaker(s)</p>
+            </div>
+            <div className="p-4 rounded-[16px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.5)]">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[0.64rem] uppercase tracking-[0.12em] text-[var(--col-dim)] font-[family-name:var(--font-mono)]">Step 05 · Sponsors</span>
+                <button type="button" onClick={() => onJumpToStep(4)} className="text-[0.68rem] text-[var(--accent)] hover:underline cursor-pointer">Edit</button>
+              </div>
+              <p className="text-[0.86rem] font-bold text-[var(--col-primary)]">{draft.sponsors.length} partner(s)</p>
             </div>
           </div>
-        </div>
 
-        <div className="p-4 rounded-[16px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.5)]">
-          <h4 className="text-[0.74rem] uppercase tracking-[0.14em] text-[var(--col-dim)] font-[family-name:var(--font-mono)] mb-3">
-            Fields that will be shown to registering students
-          </h4>
-          <div className="flex flex-wrap gap-2">
-            {draft.registrationFields.map((f) => (
-              <span key={f.key} className="px-2.5 py-1 rounded-full text-[0.68rem] bg-[hsl(0_0%_100%_/_0.8)] border border-[var(--line-soft)] text-[var(--col-primary)] font-medium">
-                {f.label} {f.systemMandatory ? "(System)" : f.required ? "(Req)" : "(Opt)"}
+          {/* Step 06 */}
+          <div className="p-4 rounded-[16px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.5)] space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[0.68rem] uppercase tracking-[0.14em] text-[var(--accent)] font-[family-name:var(--font-mono)] font-bold">
+                Step 06 · Registration Form ({draft.registrationFields.length} fields)
               </span>
-            ))}
+              <button type="button" onClick={() => onJumpToStep(5)} className="text-[0.7rem] text-[var(--accent)] hover:underline cursor-pointer">Edit</button>
+            </div>
+            {draft.registrationDeadline && (
+              <p className="text-[0.74rem] text-[var(--col-secondary)]">Registration Deadline: {draft.registrationDeadline.replace("T", " ")}</p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {draft.registrationFields.map((f) => (
+                <span key={f.key} className="px-2.5 py-1 rounded-full text-[0.68rem] bg-[hsl(0_0%_100%_/_0.8)] border border-[var(--line-soft)] text-[var(--col-primary)] font-medium">
+                  {f.label} {f.systemMandatory ? "(System)" : f.required ? "(Required)" : "(Optional)"}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {/* Step 07 */}
+          <div className="p-4 rounded-[16px] border border-[var(--line-soft)] bg-[hsl(0_0%_100%_/_0.5)] space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[0.68rem] uppercase tracking-[0.14em] text-[var(--accent)] font-[family-name:var(--font-mono)] font-bold">Step 07 · Tickets &amp; Volunteers</span>
+              <button type="button" onClick={() => onJumpToStep(6)} className="text-[0.7rem] text-[var(--accent)] hover:underline cursor-pointer">Edit</button>
+            </div>
+            <p className="text-[0.76rem] text-[var(--col-primary)]">
+              Release: {draft.ticketReleaseMode} · Scan Mode: {draft.maxScansPerTicket === 2 ? "2 · Multiple Scans" : "1 · Single Scan"} · Volunteers: {draft.volunteers.length}
+            </p>
           </div>
         </div>
 
@@ -2770,14 +3710,14 @@ function PublishReview({
 
 function StepIntro({ number, title, description }: { number: string; title: string; description: string }) {
   return (
-    <div className="flex items-start gap-3">
-      <div className="w-8 h-8 rounded-[11px] flex items-center justify-center bg-[hsl(25_65%_45%_/_0.1)] text-[var(--accent)] flex-shrink-0">
-        <Info className="w-4 h-4" />
+    <div className="flex items-start gap-3.5">
+      <div className="w-9 h-9 rounded-full flex items-center justify-center bg-[#FFEDD5] text-[#C2592B] text-[12px] font-bold font-[family-name:var(--font-mono)] flex-shrink-0">
+        {number}
       </div>
       <div>
-        <p className="text-[0.62rem] uppercase tracking-[0.16em] text-[var(--accent)] font-[family-name:var(--font-mono)]">Step {number}</p>
-        <h2 className="mt-1 text-[1.25rem] font-bold text-[var(--col-primary)] font-[family-name:var(--font-display)]">{title}</h2>
-        <p className="mt-1 text-[0.78rem] text-[var(--col-secondary)] font-[family-name:var(--font-ui)]">{description}</p>
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#C2592B] font-[family-name:var(--font-mono)]">Step {number}</p>
+        <h2 className="mt-0.5 text-[20px] font-bold text-[#1C1917] font-[family-name:var(--font-display)]">{title}</h2>
+        <p className="mt-1 text-[13px] text-[#78716C] font-[family-name:var(--font-ui)]">{description}</p>
       </div>
     </div>
   );

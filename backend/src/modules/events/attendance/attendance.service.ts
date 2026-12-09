@@ -88,7 +88,8 @@ export class AttendanceService {
       throw new BadRequestException('This registration has been cancelled by the attendee.');
     }
 
-    const alreadyCheckedIn = Boolean(registration.checkedInAt);
+    const maxScans = event.maxScansPerTicket || 1;
+    const alreadyCheckedIn = (registration.scanCount || 0) >= maxScans;
     const checkInTime = registration.checkedInAt || now;
     const newScanCount = (registration.scanCount || 0) + 1;
 
@@ -381,6 +382,9 @@ export class AttendanceService {
         }),
         ...(dto.scannedFieldsConfig !== undefined && {
           scannedFieldsConfig: dto.scannedFieldsConfig as unknown as Prisma.InputJsonValue,
+        }),
+        ...(dto.maxScansPerTicket !== undefined && {
+          maxScansPerTicket: dto.maxScansPerTicket,
         }),
       },
     });

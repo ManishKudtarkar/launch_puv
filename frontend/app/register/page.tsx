@@ -7,6 +7,7 @@ import { useState, useEffect } from "react";
 import type { UserType } from "@/types";
 import { getApiErrorMessage } from "@/lib/api-client";
 import { useAuthStore, backendRoleToUiRole } from "@/store/auth-store";
+import { useDemoStore } from "@/store/demo-store";
 import { ROLE_HOME } from "@/constants/navigation";
 import { ChevronDown, Eye, EyeOff, GraduationCap, User2 } from "lucide-react";
 
@@ -140,7 +141,13 @@ export default function RegisterPage() {
     setLoading(true);
     try {
       await useAuthStore.getState().register(payload);
-      setShowSuccess(true);
+      const loggedInUser = await useAuthStore.getState().login({
+        email: payload.email,
+        password: payload.password,
+      });
+      useDemoStore.getState().loginAsApiUser(loggedInUser);
+      const uiRole = backendRoleToUiRole(loggedInUser);
+      router.push(ROLE_HOME[uiRole]);
     } catch (err) {
       setError(getApiErrorMessage(err));
     } finally {

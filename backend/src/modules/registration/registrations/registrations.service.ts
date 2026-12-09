@@ -54,6 +54,15 @@ export class RegistrationsService {
       );
     }
 
+    if (
+      event.registrationDeadline &&
+      new Date().getTime() >= new Date(event.registrationDeadline).getTime()
+    ) {
+      throw new BadRequestException(
+        'Registration Closed — the registration deadline has passed.',
+      );
+    }
+
     const registrationForm = await this.prisma.eventRegistrationForm.findFirst({
       where: {
         eventId,
@@ -141,17 +150,32 @@ export class RegistrationsService {
       ticketEmailSentAt: null,
     };
 
-    // Revive a cancelled registration in place; otherwise create a new one.
-    const registration = existingRegistration
-      ? await this.prisma.studentRegistration.update({
-          where: { id: existingRegistration.id },
-          data: registrationInput,
-          include: { event: true },
-        })
-      : await this.prisma.studentRegistration.create({
-          data: { eventId, userId: user.userId, ...registrationInput },
-          include: { event: true },
+    // Atomic transaction: lock the Event row, enforce capacity, and create/revive registration
+    const registration = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM "Event" WHERE id = ${eventId} FOR UPDATE`;
+
+      if (event.capacity && event.capacity > 0) {
+        const activeCount = await tx.studentRegistration.count({
+          where: { eventId, status: 'ACTIVE' },
         });
+        if (activeCount >= event.capacity) {
+          throw new ConflictException(
+            'Registration Full — all seats for this event have been filled.',
+          );
+        }
+      }
+
+      return existingRegistration
+        ? tx.studentRegistration.update({
+            where: { id: existingRegistration.id },
+            data: registrationInput,
+            include: { event: true },
+          })
+        : tx.studentRegistration.create({
+            data: { eventId, userId: user.userId, ...registrationInput },
+            include: { event: true },
+          });
+    });
 
     // Dispatch the confirmation email according to the event's ticket-release
     // timing. Everything here is fire-and-forget so a slow/failed SMTP call

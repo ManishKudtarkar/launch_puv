@@ -39,8 +39,9 @@ export type RegisterRequest = {
 export type CreateUserRequest = { fullName: string; email: string; password: string; role: BackendRole; userType: UserType };
 export type LoginRequest = { email: string; password: string };
 export type EventStatus = "DRAFT" | "PENDING_APPROVAL" | "CHANGES_REQUESTED" | "APPROVED" | "REJECTED" | "PUBLISHED" | "COMPLETED";
-export type Event = { id: string; title: string; slug?: string; description?: string; bannerUrl?: string; eventDate: string; startDate?: string; endDate?: string; totalDays?: number; isMultiDay?: boolean; startTime?: string; endTime?: string; venue?: string; status?: EventStatus; category?: string; organizer?: string; capacity?: number; registered?: number; communityId?: string; clubId?: string; community?: { id: string; name: string; slug: string }; club?: { id: string; name: string; slug: string }; days?: { id: string; dayNumber: number; date: string; title?: string; isAttendanceActive: boolean }[];[key: string]: unknown };
-export type DayLabel = { dayNumber: number; title?: string; date?: string };
+export type EventMode = "IN_PERSON" | "ONLINE" | "HYBRID";
+export type Event = { id: string; title: string; slug?: string; description?: string; bannerUrl?: string; eventDate: string; startDate?: string; endDate?: string; totalDays?: number; isMultiDay?: boolean; startTime?: string; endTime?: string; venue?: string; buildingName?: string; basicRules?: string; meetingLink?: string; registrationDeadline?: string; maxScansPerTicket?: number; eventMode?: EventMode; coordinatorName?: string; coordinatorEmail?: string; coordinatorPhone?: string; status?: EventStatus; category?: string; organizer?: string; capacity?: number; registered?: number; registeredCount?: number; remainingSeats?: number | null; isFull?: boolean; isSoldOut?: boolean; isRegistrationClosed?: boolean; registrationClosedReason?: string | null; canRegister?: boolean; showSeatsCountdown?: boolean; communityId?: string; clubId?: string; community?: { id: string; name: string; slug: string }; club?: { id: string; name: string; slug: string }; days?: { id: string; dayNumber: number; date: string; title?: string; startTime?: string; endTime?: string; venue?: string; capacity?: number; meetingLink?: string; isAttendanceActive: boolean }[];[key: string]: unknown };
+export type DayLabel = { dayNumber: number; title?: string; date?: string; startTime?: string; endTime?: string; venue?: string; capacity?: number; meetingLink?: string };
 export type CreateEventRequest = {
   title: string;
   description?: string;
@@ -51,24 +52,48 @@ export type CreateEventRequest = {
   startTime?: string;
   endTime?: string;
   venue?: string;
+  buildingName?: string;
+  capacity?: number;
+  basicRules?: string;
+  meetingLink?: string;
+  eventMode?: EventMode;
+  coordinatorName?: string;
+  coordinatorEmail?: string;
+  coordinatorPhone?: string;
   communityId?: string;
   clubId?: string;
   ticketReleaseMode?: string;
   ticketReleaseHours?: number;
   ticketReleaseCustomDate?: string;
   scannedFieldsConfig?: string[];
+  registrationDeadline?: string;
+  maxScansPerTicket?: number;
   dayLabels?: DayLabel[];
 };
 export type UpdateEventRequest = Partial<CreateEventRequest>;
-export type AgendaItem = { id: string; title: string; description?: string; startTime: string; endTime?: string; displayOrder: number };
+export type AgendaItem = { id: string; title: string; description?: string; sessionType?: string; startTime: string; endTime?: string; displayOrder: number };
 export type AgendaRequest = Omit<AgendaItem, "id">;
 export type Speaker = { id: string; name: string; designation?: string; organization?: string; bio?: string; photoUrl?: string; linkedinUrl?: string; displayOrder?: number };
 export type SpeakerRequest = Omit<Speaker, "id">;
 export type Sponsor = { id: string; name: string; logoUrl?: string; description?: string; websiteUrl?: string; sponsorshipLevel?: string; displayOrder?: number };
 export type SponsorRequest = Omit<Sponsor, "id">;
 export type ReorderRequest = { items: { id: string; displayOrder: number }[] };
-export type RegistrationField = { key: string; label: string; category: string; inputType: string; systemMandatory: boolean; options?: string[]; required?: boolean };
-export type RegistrationFormRequest = { selectedFields: { key: string; required: boolean }[] };
+export type SeatAvailability = {
+  eventId: string;
+  capacity: number | null;
+  registeredSeats: number;
+  registeredCount: number;
+  remainingSeats: number | null;
+  isFull: boolean;
+  isSoldOut: boolean;
+  isRegistrationClosed: boolean;
+  registrationClosedReason: string | null;
+  canRegister: boolean;
+  showSeatsCountdown: boolean;
+};
+
+export type RegistrationField = { key: string; label: string; category: string; inputType: string; systemMandatory: boolean; options?: string[]; required?: boolean; isCustom?: boolean };
+export type RegistrationFormRequest = { selectedFields: { key: string; required: boolean; label?: string; inputType?: string; isCustom?: boolean; options?: string[] }[] };
 export type Registration = { id: string; eventId: string; ticketToken?: string; checkedInAt?: string; checkedInById?: string; checkedInByName?: string; scanCount?: number; scanHistory?: Array<{ volunteerId: string; volunteerName: string; scannedAt: string; scanNumber?: number }>; registrationData: Record<string, string>;[key: string]: unknown };
 export type Volunteer = {
   id: string;
@@ -347,6 +372,8 @@ export const api = {
     changePassword: (body: { currentPassword: string; newPassword: string }) => request<{ message: string }>({ method: "POST", url: "/auth/password", data: body }),
     forgotPassword: (email: string) => request<{ message: string }>({ method: "POST", url: "/auth/forgot-password", data: { email } }),
     resetPassword: (body: { token: string; email?: string; newPassword: string }) => request<{ success: boolean; message: string }>({ method: "POST", url: "/auth/reset-password", data: body }),
+    directResetPassword: (body: { email: string; newPassword: string; confirmPassword: string }) =>
+      request<{ success: boolean; message: string }>({ method: "POST", url: "/auth/direct-reset-password", data: body }),
   },
   users: {
     me: () => request<ApiUser>({ method: "GET", url: "/users/me" }),
@@ -375,6 +402,19 @@ export const api = {
       return eventListCache.promise;
     },
     mine: () => request<Event[]>({ method: "GET", url: "/events/my" }),
+    seatsCount: (ids?: string[]) =>
+      request<SeatAvailability[]>({
+        method: "GET",
+        url: "/events/seats-count",
+        params: ids && ids.length > 0 ? { ids: ids.join(",") } : undefined,
+        headers: { "Cache-Control": "no-store" },
+      }),
+    seatCountById: (id: string) =>
+      request<SeatAvailability>({
+        method: "GET",
+        url: `/events/${id}/seats-count`,
+        headers: { "Cache-Control": "no-store" },
+      }),
     get: (id: string) => {
       const now = Date.now();
       const cached = eventDetailCache.get(id);
@@ -443,6 +483,18 @@ export const api = {
       cancel: (eventId: string, registrationId: string) => request<void>({ method: "DELETE", url: `/events/${eventId}/registrations/${registrationId}` }),
     },
     volunteers: {
+      search: (eventId: string, q: string) =>
+        request<Array<{ id: string; fullName: string; email: string; enrollmentNumber?: string | null; ugNumber?: string | null }>>({
+          method: "GET",
+          url: `/events/${eventId}/volunteers/search`,
+          params: { q },
+        }),
+      assignBatch: (eventId: string, identifiers: string[]) =>
+        request<{ added: Volunteer[]; notFound: string[] }>({
+          method: "POST",
+          url: `/events/${eventId}/volunteers/batch`,
+          data: { identifiers },
+        }),
       assign: (eventId: string, identifier: string) => request<Volunteer>({ method: "POST", url: `/events/${eventId}/volunteers`, data: { identifier } }),
       list: (eventId: string) => request<Volunteer[]>({ method: "GET", url: `/events/${eventId}/volunteers` }),
       remove: (eventId: string, volunteerId: string) => request<{ message: string }>({ method: "DELETE", url: `/events/${eventId}/volunteers/${volunteerId}` }),
@@ -455,7 +507,7 @@ export const api = {
       list: (eventId: string) => request<AttendanceResponse>({ method: "GET", url: `/events/${eventId}/attendance/list` }),
     },
     ticketSettings: {
-      update: (eventId: string, data: { ticketReleaseMode?: string; ticketReleaseHours?: number; ticketReleaseCustomDate?: string; scannedFieldsConfig?: string[] }) =>
+      update: (eventId: string, data: { ticketReleaseMode?: string; ticketReleaseHours?: number; ticketReleaseCustomDate?: string; scannedFieldsConfig?: string[]; maxScansPerTicket?: 1 | 2 }) =>
         request<Event>({ method: "PATCH", url: `/events/${eventId}/ticket-settings`, data }),
     },
   },
