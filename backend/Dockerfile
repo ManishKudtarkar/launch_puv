@@ -35,4 +35,4 @@ COPY rds-ca-bundle.pem ./rds-ca-bundle.pem
 
 EXPOSE 3001
 
-CMD ["sh", "-c", "npm run db:migrate:deploy && npm run start:prod"]
+CMD ["sh", "-c", "npm run db:migrate:deploy && npm run db:seed && npm run start:prod"]
