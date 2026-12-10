@@ -10,6 +10,7 @@ import {
   type DayLabel,
   type RegistrationField,
   type AgendaItem,
+  type AgendaRequest,
   type Speaker,
   type Sponsor,
   type Volunteer,
@@ -516,7 +517,7 @@ export default function CreateEventPage() {
           if (!item.title?.trim()) continue;          // skip blank/unsaved rows
 
           // Convert datetime-local format (YYYY-MM-DDTHH:MM) to ISO
-          const convertToISO = (localDT: string) => {
+          const convertToISO = (localDT: string | undefined) => {
             if (!localDT) return undefined;
             // If already in ISO format, return as is
             if (localDT.includes('Z') || localDT.includes('+')) return localDT;
@@ -524,12 +525,16 @@ export default function CreateEventPage() {
             return `${localDT}:00.000Z`;
           };
 
-          const agendaPayload = {
+          // Ensure startTime is always provided
+          const startTime = convertToISO(item.startTime);
+          if (!startTime) continue; // Skip if no start time
+
+          const agendaPayload: AgendaRequest = {
             title: item.title || "Session",
             description: item.description,
             ...(item.sessionType ? { sessionType: item.sessionType } : {}),
-            startTime: convertToISO(item.startTime),
-            endTime: item.endTime ? convertToISO(item.endTime) : undefined,
+            startTime,
+            ...(item.endTime ? { endTime: convertToISO(item.endTime) } : {}),
             displayOrder: item.displayOrder,
           };
           if (item.id) {
