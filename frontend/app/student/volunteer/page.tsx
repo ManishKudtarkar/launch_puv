@@ -624,10 +624,11 @@ export default function VolunteerScannerPage() {
               )}
 
               {scanResult ? (
+                <>
                 <Squircle
                   cornerRadius={24}
                   cornerSmoothing={1}
-                  className="p-6 bg-[var(--surface)] border border-[var(--line-soft)] shadow-xl overflow-hidden relative"
+                  className="hidden lg:block p-6 bg-[var(--surface)] border border-[var(--line-soft)] shadow-xl overflow-hidden relative"
                 >
                   {/* Status Banner */}
                   <div
@@ -722,6 +723,127 @@ export default function VolunteerScannerPage() {
                     Scan Next Attendee
                   </button>
                 </Squircle>
+
+                {/* Mobile 3/4-Screen Bottom-Sheet Popup */}
+                <div className="fixed inset-0 z-[400] flex items-end justify-center bg-black/50 lg:hidden">
+                  <div className="w-full max-h-[80vh] rounded-t-[24px] bg-[#FAF8F5] border-t border-[#E7E2DA] shadow-2xl flex flex-col overflow-hidden">
+                    {/* Top drag handle + close button */}
+                    <div className="flex items-center justify-between px-5 pt-3 pb-2 flex-shrink-0">
+                      <div className="w-8" />
+                      <div className="w-10 h-1 rounded-full bg-[var(--line)]" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setScanResult(null);
+                          setScanError("");
+                          setManualCode("");
+                        }}
+                        className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--col-dim)] hover:text-[var(--col-primary)] hover:bg-[var(--bg)] cursor-pointer"
+                        aria-label="Close"
+                      >
+                        ✕
+                      </button>
+                    </div>
+
+                    {/* Scrollable details */}
+                    <div className="flex-1 overflow-y-auto px-5 pb-4">
+                      <div
+                        className={`p-4 rounded-[16px] mb-4 flex items-center gap-3 ${
+                          scanResult.alreadyCheckedIn
+                            ? "bg-amber-500/15 border border-amber-500/30 text-amber-700"
+                            : "bg-emerald-500/15 border border-emerald-500/30 text-emerald-700"
+                        }`}
+                      >
+                        <div
+                          className={`w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 ${
+                            scanResult.alreadyCheckedIn ? "bg-amber-500 text-white" : "bg-emerald-600 text-white"
+                          }`}
+                        >
+                          <Check className="w-5 h-5 stroke-[2.5]" />
+                        </div>
+                        <div>
+                          <h4 className="text-[0.92rem] font-black font-[family-name:var(--font-display)] leading-tight">
+                            {scanResult.alreadyCheckedIn ? "ALREADY CHECKED IN" : "CHECK-IN VERIFIED"}
+                          </h4>
+                          <p className="text-[0.72rem] opacity-90 mt-0.5 font-[family-name:var(--font-ui)]">
+                            {scanResult.alreadyCheckedIn
+                              ? `Previously verified at ${new Date(scanResult.checkedInAt).toLocaleTimeString()}`
+                              : `Successfully checked in at ${new Date().toLocaleTimeString()}`}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3 pb-4 border-b border-[var(--line-soft)] mb-4">
+                        <div className="w-12 h-12 rounded-full bg-[var(--col-primary)] text-white text-[0.84rem] font-black flex items-center justify-center shadow-sm flex-shrink-0">
+                          {(scanResult.attendeeName || "ST").slice(0, 2).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="text-[1.05rem] font-black text-[var(--col-primary)] font-[family-name:var(--font-display)] truncate">
+                            {scanResult.attendeeName}
+                          </h3>
+                          <p className="text-[0.74rem] text-[var(--col-secondary)] font-[family-name:var(--font-ui)] truncate">
+                            {scanResult.attendeeEmail}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <p className="text-[0.68rem] font-bold uppercase tracking-[0.14em] text-[var(--col-dim)] font-[family-name:var(--font-mono)]">
+                          Attendee Registration Details
+                        </p>
+                        <div className="rounded-[14px] bg-[var(--bg)] border border-[var(--line-soft)] divide-y divide-[var(--line-soft)] overflow-hidden">
+                          <div className="flex items-center justify-between p-2.5 text-[0.76rem]">
+                            <span className="text-[var(--col-secondary)] font-medium">Ticket Pass Code</span>
+                            <span className="font-bold text-[var(--col-primary)] font-[family-name:var(--font-mono)]">
+                              {scanResult.ticketToken}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between p-2.5 text-[0.76rem]">
+                            <span className="text-[var(--col-secondary)] font-medium">Scan Counter</span>
+                            <span className="font-bold text-[var(--accent)] font-[family-name:var(--font-mono)]">
+                              Scan #{scanResult.scanCount}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between p-2.5 text-[0.76rem]">
+                            <span className="text-[var(--col-secondary)] font-medium">Verified By Volunteer</span>
+                            <span className="font-semibold text-[var(--col-primary)]">
+                              {scanResult.scannedBy}
+                            </span>
+                          </div>
+                          {Object.entries(scanResult.visibleFields)
+                            .filter(([k]) => k !== "FULL_NAME" && k !== "EMAIL")
+                            .map(([key, val]) => (
+                              <div key={key} className="flex items-center justify-between p-2.5 text-[0.76rem]">
+                                <span className="text-[var(--col-secondary)] font-medium capitalize">
+                                  {key.replace(/_/g, " ").toLowerCase()}
+                                </span>
+                                <span className="font-semibold text-[var(--col-primary)] max-w-[180px] truncate text-right">
+                                  {val}
+                                </span>
+                              </div>
+                            ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Pinned bottom CTA */}
+                    <div className="p-4 border-t border-[#E7E2DA] bg-[#FAF8F5] flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setScanResult(null);
+                          setScanError("");
+                          setManualCode("");
+                          window.scrollTo({ top: 0, behavior: "smooth" });
+                        }}
+                        className="w-full py-3 rounded-[12px] bg-[var(--col-primary)] hover:opacity-90 text-white text-[0.84rem] font-bold font-[family-name:var(--font-display)] transition-all cursor-pointer shadow-sm"
+                      >
+                        Scan Next Attendee
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                </>
               ) : (
                 <Squircle
                   cornerRadius={24}
