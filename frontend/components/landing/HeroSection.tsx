@@ -45,11 +45,8 @@ function isSameDay(a: number, b: number) {
 function formatWhen(event: ApiEvent, now: number) {
   const start = startOf(event);
   if (isNaN(start)) return "Date TBA";
-  const hasTime = Boolean(event.startTime);
-  const time = new Date(start).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
-  if (isSameDay(start, now)) return hasTime ? `Today · ${time}` : "Today";
-  const date = new Date(start).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-  return hasTime ? `${date} · ${time}` : date;
+  if (isSameDay(start, now)) return "Today";
+  return new Date(start).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 }
 
 function SpotlightSkeleton() {

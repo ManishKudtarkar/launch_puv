@@ -395,6 +395,7 @@ export default function PublicEventSlugPage() {
         speakers={speakers}
         sponsors={sponsors}
         isPreview={false}
+        isRegistered={isRegistered}
         isRegistrationClosed={Boolean(
           event.isRegistrationClosed ||
           isExpired ||
@@ -489,14 +490,14 @@ export default function PublicEventSlugPage() {
                   return (
                     <div key={field.key} className={isFullWidth ? "sm:col-span-2" : ""}>
                       <label className={labelClass}>
-                        {field.label} {field.required && <span className="text-[var(--accent)] font-bold">*</span>}
+                        {field.label.replace(/^custom\s+/i, "")} {field.required && <span className="text-[var(--accent)] font-bold">*</span>}
                       </label>
                       {field.inputType === "TEXTAREA" ? (
                         <textarea
                           required={field.required}
                           value={formData[field.key] || ""}
                           onChange={(e) => handleFieldChange(field.key, e.target.value)}
-                          placeholder={`Enter ${field.label.toLowerCase()}...`}
+                          placeholder={`Enter ${field.label.replace(/^custom\s+/i, "").toLowerCase()}...`}
                           className={`${inputClass} resize-none`}
                           style={inputStyle}
                           rows={3}
@@ -519,7 +520,7 @@ export default function PublicEventSlugPage() {
                           required={field.required}
                           value={formData[field.key] || ""}
                           onChange={(e) => handleFieldChange(field.key, e.target.value)}
-                          placeholder={`Enter ${field.label.toLowerCase()}...`}
+                          placeholder={`Enter ${field.label.replace(/^custom\s+/i, "").toLowerCase()}...`}
                           className={inputClass}
                           style={inputStyle}
                         />
