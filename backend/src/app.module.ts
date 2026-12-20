@@ -17,6 +17,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { CommunitiesModule } from './modules/communities/communities.module';
 import { ClubsModule } from './modules/clubs/clubs.module';
 import { UpdatesModule } from './modules/updates/updates.module';
+import { MailModule } from './modules/mail/mail.module';
 
 @Module({
   imports: [
@@ -47,6 +48,7 @@ import { UpdatesModule } from './modules/updates/updates.module';
     CommunitiesModule,
     ClubsModule,
     UpdatesModule,
+    MailModule,
   ],
   controllers: [AppController],
   providers: [

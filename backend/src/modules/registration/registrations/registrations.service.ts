@@ -9,6 +9,7 @@ import * as crypto from 'crypto';
 import { Prisma } from '../../../generated/prisma/client';
 import { PrismaService } from '../../../database/prisma/prisma.service';
 import { EmailService } from '../../email/email.service';
+import { MailService } from '../../mail/mail.service';
 import { isEventExpired } from '../../../common/utils/event-expiry';
 
 import { CreateRegistrationDto } from './dto/create-registration.dto';
@@ -24,6 +25,7 @@ export class RegistrationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
+    private readonly mailService: MailService,
   ) {}
 
   // ============================================================
@@ -247,7 +249,12 @@ export class RegistrationsService {
     try {
       const studentUser = await this.prisma.user.findUnique({
         where: { id: userId },
-        select: { fullName: true, email: true },
+        select: {
+          fullName: true,
+          email: true,
+          ugNumber: true,
+          enrollmentNumber: true,
+        },
       });
       if (!studentUser) return;
 
@@ -260,21 +267,30 @@ export class RegistrationsService {
         !releaseTime || releaseTime.getTime() <= Date.now();
 
       if (shouldReleaseNow) {
-        const sent = await this.emailService.sendTicketEmail({
+        const result = await this.mailService.sendEventTicketEmail({
           to: studentUser.email,
-          studentName: studentUser.fullName,
+          attendeeName: studentUser.fullName,
+          enrollmentOrUgNumber:
+            studentUser.ugNumber || studentUser.enrollmentNumber,
           eventTitle: event.title,
           eventDate: event.eventDate,
           eventVenue: event.venue ?? null,
           ticketToken,
           ticketsPageUrl,
         });
-        if (sent) {
-          await this.prisma.studentRegistration.update({
-            where: { id: registrationId },
-            data: { ticketEmailSentAt: new Date() },
-          });
-        }
+        await this.prisma.studentRegistration.update({
+          where: { id: registrationId },
+          data: result.sent
+            ? {
+                ticketEmailSentAt: new Date(),
+                ticketEmailStatus: 'SENT',
+                ticketEmailError: null,
+              }
+            : {
+                ticketEmailStatus: 'FAILED',
+                ticketEmailError: result.error ?? 'Unknown SMTP error',
+              },
+        });
         return;
       }
 
@@ -521,6 +537,71 @@ export class RegistrationsService {
   // ============================================================
   // EVENT OWNERSHIP CHECK
   // ============================================================
+
+  async resendTicket(registrationId: string, user: AuthenticatedUser) {
+    const registration = await this.prisma.studentRegistration.findUnique({
+      where: { id: registrationId },
+      include: {
+        event: {
+          select: {
+            title: true,
+            eventDate: true,
+            venue: true,
+          },
+        },
+        user: {
+          select: {
+            id: true,
+            fullName: true,
+            email: true,
+            ugNumber: true,
+            enrollmentNumber: true,
+          },
+        },
+      },
+    });
+
+    if (!registration) {
+      throw new NotFoundException('Registration not found');
+    }
+    if (registration.userId !== user.userId) {
+      throw new ForbiddenException('You can only resend your own ticket');
+    }
+    if (!registration.ticketToken) {
+      throw new BadRequestException('Ticket token has not been generated yet');
+    }
+
+    const result = await this.mailService.sendEventTicketEmail({
+      to: registration.user.email,
+      attendeeName: registration.user.fullName,
+      enrollmentOrUgNumber:
+        registration.user.ugNumber || registration.user.enrollmentNumber,
+      eventTitle: registration.event.title,
+      eventDate: registration.event.eventDate,
+      eventVenue: registration.event.venue ?? null,
+      ticketToken: registration.ticketToken,
+    });
+
+    await this.prisma.studentRegistration.update({
+      where: { id: registration.id },
+      data: result.sent
+        ? {
+            ticketEmailSentAt: new Date(),
+            ticketEmailStatus: 'SENT',
+            ticketEmailError: null,
+          }
+        : {
+            ticketEmailStatus: 'FAILED',
+            ticketEmailError: result.error ?? 'Unknown SMTP error',
+          },
+    });
+
+    return {
+      sent: result.sent,
+      messageId: result.messageId ?? null,
+      error: result.error ?? null,
+    };
+  }
 
   private async verifyEventOwnership(eventId: string, user: AuthenticatedUser) {
     if (user.role !== 'EVENT_ADMIN') {

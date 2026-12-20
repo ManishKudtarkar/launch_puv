@@ -26,6 +26,7 @@ type AuthState = {
   initialize: () => void;
   login: (body: LoginRequest) => Promise<ApiUser>;
   register: (body: RegisterRequest) => Promise<ApiUser>;
+  setSession: (payload: { accessToken: string; refreshToken: string; sessionId: string; user: ApiUser }) => UserRole;
   logout: () => Promise<void>;
   logoutAll: () => Promise<void>;
 };
@@ -128,6 +129,17 @@ export const useAuthStore = create<AuthState>((set) => ({
       set({ loading: false, error: message });
       throw error;
     }
+  },
+  setSession: ({ accessToken, refreshToken, sessionId, user }) => {
+    storeAuthTokens(accessToken, refreshToken, sessionId);
+    const uiRole = backendRoleToUiRole(user);
+    setAuthCookie(accessToken, uiRole);
+    if (typeof window !== "undefined") {
+      localStorage.setItem(USER_KEY, JSON.stringify(user));
+    }
+    useDemoStore.getState().loginAsApiUser(user);
+    set({ accessToken, user, loading: false, initialized: true, error: null });
+    return uiRole;
   },
   logout: async () => {
     try { await api.auth.logout(); } catch { /* ignore — clear locally regardless */ }
