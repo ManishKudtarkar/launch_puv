@@ -1,7 +1,9 @@
 import {
   Controller,
   Get,
+  Param,
   ParseIntPipe,
+  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -32,5 +34,14 @@ export class MyRegistrationsController {
     @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
   ) {
     return this.registrationsService.findAllMine(user, limit);
+  }
+
+  @Post(':id/resend-ticket')
+  @ApiOperation({ summary: 'Resend the event entry pass email to the student' })
+  resendTicket(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.registrationsService.resendTicket(id, user);
   }
 }

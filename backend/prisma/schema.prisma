@@ -23,6 +23,7 @@ model User {
   // Regular/Senior students supply an enrollment number + @paruluniversity.ac.in email.
   ugNumber         String?  @unique // 1st-year fresher temporary ID
   enrollmentNumber String?  @unique // permanent enrollment number for senior students
+  googleId         String?  @unique // verified Google OAuth subject (sub)
   department       String?  // e.g. "Computer Science & Engineering"
   isVerifiedDomain Boolean  @default(false) // true only for @paruluniversity.ac.in emails
 
@@ -257,6 +258,8 @@ model StudentRegistration {
   // Null = not yet sent (locked / pending release). Set once the ticket email goes out,
   // making the scheduled release sweep idempotent.
   ticketEmailSentAt DateTime?
+  ticketEmailStatus String?
+  ticketEmailError  String?
 
   registeredAt DateTime @default(now())
   updatedAt    DateTime @updatedAt

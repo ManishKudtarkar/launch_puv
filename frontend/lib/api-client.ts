@@ -374,6 +374,25 @@ export const api = {
     resetPassword: (body: { token: string; email?: string; newPassword: string }) => request<{ success: boolean; message: string }>({ method: "POST", url: "/auth/reset-password", data: body }),
     directResetPassword: (body: { email: string; newPassword: string; confirmPassword: string }) =>
       request<{ success: boolean; message: string }>({ method: "POST", url: "/auth/direct-reset-password", data: body }),
+    googleOnboardingSession: () =>
+      request<{ email: string; fullName: string; accountType: "regular" | "fresher" }>({
+        method: "GET",
+        url: "/auth/google/onboarding-session",
+        withCredentials: true,
+      }),
+    googleCompleteRegistration: (body: { fullName: string; identifier: string; department?: string }) =>
+      request<{ accessToken: string; refreshToken: string; sessionId: string; user: ApiUser }>({
+        method: "POST",
+        url: "/auth/google/complete-registration",
+        data: body,
+        withCredentials: true,
+      }),
+    googleExchange: () =>
+      request<{ accessToken: string; refreshToken: string; sessionId: string; user: ApiUser }>({
+        method: "POST",
+        url: "/auth/google/exchange",
+        withCredentials: true,
+      }),
   },
   users: {
     me: () => request<ApiUser>({ method: "GET", url: "/users/me" }),

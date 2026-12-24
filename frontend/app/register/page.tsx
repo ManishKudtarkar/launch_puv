@@ -1,500 +1,345 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Squircle } from "@squircle-js/react";
-import { useState, useEffect } from "react";
-import type { UserType } from "@/types";
-import { getApiErrorMessage } from "@/lib/api-client";
+import { motion } from "framer-motion";
+import { Suspense, useEffect, useState } from "react";
+import { api, getApiErrorMessage } from "@/lib/api-client";
 import { useAuthStore, backendRoleToUiRole } from "@/store/auth-store";
-import { useDemoStore } from "@/store/demo-store";
 import { ROLE_HOME } from "@/constants/navigation";
-import { ChevronDown, Eye, EyeOff, GraduationCap, User2 } from "lucide-react";
+import { Lock } from "lucide-react";
 
-// ── shared input chrome ───────────────────────────────────────────────────────
 const fieldShell =
-  "w-full flex items-center bg-[hsl(0_0%_96%_/_0.55)] border border-[hsl(0_0%_85%_/_0.5)] pr-[5px] py-[5px] transition-all duration-200 focus-within:border-[var(--accent)] focus-within:shadow-[0_0_0_3px_hsl(25_65%_45%_/_0.1)]";
+  "w-full flex items-center bg-[#F5F0E8]/65 border border-[#E7E2DA] pr-[5px] py-[5px] transition-all duration-200 focus-within:border-[var(--accent)] focus-within:shadow-[0_0_0_3px_hsl(25_65%_45%_/_0.1)]";
 const inputBase =
-  "flex-1 min-w-0 h-10 px-4 text-[0.85rem] bg-transparent text-[var(--col-primary)] font-[family-name:var(--font-ui)] outline-none";
+  "flex-1 min-w-0 h-10 px-4 text-[0.85rem] bg-transparent text-[#1C1917] font-[family-name:var(--font-ui)] outline-none";
 const labelClass =
-  "block text-[0.62rem] font-bold uppercase tracking-[0.18em] text-[var(--col-secondary)] font-[family-name:var(--font-mono)]";
-const MIN_PW = 8;
+  "block text-[0.62rem] font-bold uppercase tracking-[0.18em] text-[#57534E] font-[family-name:var(--font-mono)]";
 
-type StudentMode = "regular" | "fresher";
-
-function PwField({
-  id,
-  label,
-  value,
-  onChange,
-  placeholder,
-  autoComplete,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  placeholder: string;
-  autoComplete: string;
-}) {
-  const [visible, setVisible] = useState(false);
+function GoogleIcon() {
   return (
-    <div className="space-y-1.5">
-      <label htmlFor={id} className={labelClass}>
-        {label} <span className="text-[var(--accent)]">*</span>
-      </label>
-      <Squircle cornerRadius={18} cornerSmoothing={1} className={fieldShell}>
-        <input
-          id={id}
-          name={id}
-          type={visible ? "text" : "password"}
-          placeholder={placeholder}
-          autoComplete={autoComplete}
-          minLength={MIN_PW}
-          required
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          className={inputBase}
-        />
-        <Squircle
-          cornerRadius={14}
-          cornerSmoothing={1}
-          className="w-[38px] h-[38px] border border-[var(--col-primary)]/20 flex-shrink-0"
-          asChild
+    <svg className="w-4 h-4 flex-shrink-0" viewBox="0 0 24 24">
+      <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+      <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+      <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
+      <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+    </svg>
+  );
+}
+
+function RegisterContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const isCompleteStep = searchParams.get("step") === "complete";
+  const urlError = searchParams.get("error") || "";
+  const authUser = useAuthStore((s) => s.user);
+  const accessToken = useAuthStore((s) => s.accessToken);
+  const initialized = useAuthStore((s) => s.initialized);
+
+  useEffect(() => {
+    if (!isCompleteStep && initialized && authUser && accessToken) {
+      const uiRole = backendRoleToUiRole(authUser);
+      const redirectUrl = searchParams.get("redirect");
+      if (redirectUrl && redirectUrl.startsWith("/")) {
+        router.replace(redirectUrl);
+        return;
+      }
+      router.replace(ROLE_HOME[uiRole] || "/student");
+    }
+  }, [isCompleteStep, initialized, authUser, accessToken, router, searchParams]);
+
+  const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
+
+  const [onboardingLoading, setOnboardingLoading] = useState(isCompleteStep);
+  const [accountType, setAccountType] = useState<"regular" | "fresher">("regular");
+  const [email, setEmail] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [identifier, setIdentifier] = useState("");
+  const [department, setDepartment] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState(urlError);
+
+  useEffect(() => {
+    if (!isCompleteStep) return;
+    let active = true;
+    setOnboardingLoading(true);
+    setError("");
+    api.auth
+      .googleOnboardingSession()
+      .then((session) => {
+        if (!active) return;
+        setEmail(session.email);
+        setFullName(session.fullName || "");
+        setAccountType(session.accountType);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(getApiErrorMessage(err));
+      })
+      .finally(() => {
+        if (!active) return;
+        setOnboardingLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isCompleteStep]);
+
+  const handleComplete = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setSubmitting(true);
+    try {
+      const res = await api.auth.googleCompleteRegistration({
+        fullName: fullName.trim(),
+        identifier: identifier.trim(),
+        department: department.trim() || undefined,
+      });
+      const uiRole = useAuthStore.getState().setSession(res);
+      router.replace(ROLE_HOME[uiRole] || "/student");
+    } catch (err) {
+      setError(getApiErrorMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#FAF8F5] text-[#1C1917] flex flex-col lg:grid lg:grid-cols-[0.9fr_1.1fr] lg:p-4 lg:gap-4 w-full max-w-full overflow-x-hidden">
+      {/* Left Column: Dark Campus Portal Card (slides in from right when coming from Login) */}
+      <motion.div
+        initial={{ x: "100%" }}
+        animate={{ x: "0%" }}
+        transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+        className="hidden lg:flex flex-col justify-between rounded-[28px] bg-[#141413] text-white p-10 relative overflow-hidden z-20"
+        style={{
+          backgroundImage:
+            "radial-gradient(circle at 80% 18%, rgba(194, 89, 43, 0.22) 0%, transparent 45%), linear-gradient(to right, rgba(255,255,255,0.03) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.03) 1px, transparent 1px)",
+          backgroundSize: "100% 100%, 40px 40px, 40px 40px",
+        }}
+      >
+        <div className="flex items-center justify-between">
+          <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/85 font-[family-name:var(--font-mono)]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#C2592B]" />
+            PARUL UNIVERSITY
+          </span>
+          <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/40 font-[family-name:var(--font-mono)]">
+            CAMPUS PORTAL
+          </span>
+        </div>
+
+        <div className="my-auto max-w-md space-y-4">
+          {isCompleteStep ? (
+            <>
+              <h2 className="text-[40px] font-extrabold tracking-tight leading-[1.12] font-[family-name:var(--font-display)]">
+                Your campus{" "}
+                <span className="block">
+                  universe, <span className="italic font-normal text-[#C2592B] font-[family-name:var(--font-cursive)]">unified.</span>
+                </span>
+              </h2>
+              <p className="text-[14px] leading-relaxed text-white/60 font-[family-name:var(--font-ui)]">
+                Discover upcoming campus events, connect with student clubs, and access your digital QR passes — all in one seamless space.
+              </p>
+            </>
+          ) : (
+            <>
+              <h2 className="text-[40px] font-extrabold tracking-tight leading-[1.12] font-[family-name:var(--font-display)]">
+                Start your campus{" "}
+                <span className="block">
+                  <span className="italic font-normal text-[#C2592B] font-[family-name:var(--font-cursive)]">journey.</span>
+                </span>
+              </h2>
+              <p className="text-[14px] leading-relaxed text-white/60 font-[family-name:var(--font-ui)]">
+                Create your student profile to unlock campus events, join student clubs, and get instant digital passes for every workshop and fest.
+              </p>
+            </>
+          )}
+        </div>
+
+        <div />
+      </motion.div>
+
+      {/* Right Column: Register Form */}
+      <div className="flex-1 flex flex-col justify-center px-6 py-16 lg:py-12 relative">
+        <Link
+          href="/"
+          className="fixed lg:absolute top-6 left-6 lg:left-10 flex items-center gap-[7px] z-[201]"
         >
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => setVisible((v) => !v)}
-            aria-label={visible ? "Hide password" : "Show password"}
-            aria-pressed={visible}
-            className="flex items-center justify-center text-[var(--col-secondary)] hover:text-[var(--col-primary)] transition-colors cursor-pointer"
-          >
-            {visible
-              ? <EyeOff className="w-[15px] h-[15px]" strokeWidth={1.6} />
-              : <Eye className="w-[15px] h-[15px]" strokeWidth={1.6} />}
-          </button>
-        </Squircle>
-      </Squircle>
+          <div className="w-[7px] h-[7px] rounded-full bg-[var(--accent)] flex-shrink-0" />
+          <div className="text-[1.1rem] leading-none">
+            <span className="font-extrabold text-[var(--col-primary)] tracking-[-0.02em] font-[family-name:var(--font-display)]">PU</span>
+            <span className="font-normal text-[var(--col-secondary)] font-[family-name:var(--font-cursive)]">verse</span>
+          </div>
+        </Link>
+
+        <motion.div
+          initial={{ opacity: 0, x: 80 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+          className="w-full max-w-[400px] mx-auto pt-8 lg:pt-0"
+        >
+          <p className="flex items-center gap-[10px] text-[0.68rem] tracking-[0.22em] uppercase text-[#78716C] mb-3 font-[family-name:var(--font-mono)]">
+            <span className="inline-block w-5 h-px bg-[var(--accent)] flex-shrink-0" />
+            {isCompleteStep ? "Step 2 of 2 · Complete Profile" : "Step 1 of 2 · Verify with Google"}
+          </p>
+          <h1 className="text-[clamp(1.8rem,4vw,2.6rem)] font-bold tracking-[-0.03em] leading-[1.1] text-[#1C1917] mb-2 font-[family-name:var(--font-display)]">
+            Register
+            <span className="text-[var(--accent)] font-[family-name:var(--font-cursive)] font-normal text-[0.7em]"> .</span>
+          </h1>
+          <p className="text-[0.86rem] text-[#57534E] leading-[1.6] mb-6 font-[family-name:var(--font-ui)]">
+            {isCompleteStep
+              ? "Confirm your name and university identifier to finish creating your account."
+              : "Choose your student track and continue with Google to verify your email."}
+          </p>
+
+          {error && (
+            <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[0.8rem] text-red-700 font-[family-name:var(--font-ui)]">
+              {error}
+            </div>
+          )}
+
+          {!isCompleteStep ? (
+            <div className="rounded-2xl border border-[#E7E2DA] bg-white p-5 space-y-4">
+              <div className="space-y-2.5">
+                <div>
+                  <h2 className="text-[0.9rem] font-bold text-[#1C1917] font-[family-name:var(--font-display)]">
+                    2nd Year / Regular Student
+                  </h2>
+                  <p className="text-[0.74rem] text-[#78716C]">
+                    Requires your @paruluniversity.ac.in Google account.
+                  </p>
+                </div>
+                <a
+                  href={`${apiBase}/auth/google/start?flow=register&accountType=regular`}
+                  className="w-full inline-flex items-center justify-center gap-2.5 rounded-full bg-[#141413] px-4 py-2.5 text-[0.8rem] font-semibold text-white hover:opacity-90 transition-opacity font-[family-name:var(--font-display)]"
+                >
+                  <GoogleIcon />
+                  Continue with Google
+                </a>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <div className="h-px flex-1 bg-[#E7E2DA]" />
+                <span className="text-[0.62rem] uppercase tracking-[0.16em] text-[#78716C] font-[family-name:var(--font-mono)]">
+                  OR
+                </span>
+                <div className="h-px flex-1 bg-[#E7E2DA]" />
+              </div>
+
+              <div className="space-y-2.5">
+                <div>
+                  <h2 className="text-[0.9rem] font-bold text-[#1C1917] font-[family-name:var(--font-display)]">
+                    1st Year Fresher
+                  </h2>
+                  <p className="text-[0.74rem] text-[#78716C]">
+                    Use your personal Google account (non-university email).
+                  </p>
+                </div>
+                <a
+                  href={`${apiBase}/auth/google/start?flow=register&accountType=fresher`}
+                  className="w-full inline-flex items-center justify-center gap-2.5 rounded-full border border-[#E7E2DA] bg-white px-4 py-2.5 text-[0.8rem] font-semibold text-[#1C1917] hover:bg-[#F5F0E8] transition-colors font-[family-name:var(--font-display)]"
+                >
+                  <GoogleIcon />
+                  Continue with Google
+                </a>
+              </div>
+            </div>
+          ) : onboardingLoading ? (
+            <div className="py-12 text-center text-[0.85rem] text-[#57534E]">
+              Loading your verified Google profile...
+            </div>
+          ) : (
+            <form onSubmit={handleComplete} className="space-y-4">
+              <div className="space-y-1.5">
+                <label className={labelClass}>Verified Google Email</label>
+                <Squircle cornerRadius={14} cornerSmoothing={1} className={`${fieldShell} opacity-80`}>
+                  <input
+                    type="email"
+                    value={email}
+                    readOnly
+                    disabled
+                    className={`${inputBase} cursor-not-allowed`}
+                  />
+                  <Lock className="w-4 h-4 mr-3 text-[#78716C] flex-shrink-0" />
+                </Squircle>
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="fullName" className={labelClass}>Full Name</label>
+                <Squircle cornerRadius={14} cornerSmoothing={1} className={fieldShell}>
+                  <input
+                    id="fullName"
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Enter your full name"
+                    className={inputBase}
+                  />
+                </Squircle>
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="identifier" className={labelClass}>
+                  {accountType === "regular" ? "Enrollment Number (10+ digits)" : "UG Number (e.g. 26UG123456)"}
+                </label>
+                <Squircle cornerRadius={14} cornerSmoothing={1} className={fieldShell}>
+                  <input
+                    id="identifier"
+                    type="text"
+                    required
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                    placeholder={accountType === "regular" ? "2203031050001" : "26UG123456"}
+                    className={inputBase}
+                  />
+                </Squircle>
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="department" className={labelClass}>Department (Optional)</label>
+                <Squircle cornerRadius={14} cornerSmoothing={1} className={fieldShell}>
+                  <input
+                    id="department"
+                    type="text"
+                    value={department}
+                    onChange={(e) => setDepartment(e.target.value)}
+                    placeholder="Computer Science & Engineering"
+                    className={inputBase}
+                  />
+                </Squircle>
+              </div>
+
+              <Squircle
+                cornerRadius={18}
+                cornerSmoothing={1}
+                className="group w-full inline-flex items-center justify-center gap-[10px] text-[0.82rem] font-medium tracking-[0.04em] px-5 py-[12px] bg-[#141413] text-white transition-all duration-300 hover:opacity-85 disabled:opacity-50 font-[family-name:var(--font-display)] cursor-pointer"
+                asChild
+              >
+                <button type="submit" disabled={submitting || !email}>
+                  {submitting ? "Completing Registration..." : "Complete Registration"}
+                </button>
+              </Squircle>
+            </form>
+          )}
+
+          <p className="mt-6 text-center text-[0.8rem] text-[#57534E] font-[family-name:var(--font-ui)]">
+            Already have an account?{" "}
+            <Link href="/login" className="text-[var(--accent)] font-medium hover:underline">
+              Login
+            </Link>
+          </p>
+        </motion.div>
+      </div>
     </div>
   );
 }
 
 export default function RegisterPage() {
-  const router = useRouter();
-  const authUser = useAuthStore((s) => s.user);
-  const accessToken = useAuthStore((s) => s.accessToken);
-  const initialized = useAuthStore((s) => s.initialized);
-
-  const [mode, setMode] = useState<StudentMode>("regular");
-  const [userType, setUserType] = useState<UserType>("STUDENT");
-  const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [showSuccess, setShowSuccess] = useState(false);
-
-  useEffect(() => {
-    if (initialized && authUser && accessToken) {
-      const uiRole = backendRoleToUiRole(authUser);
-      router.replace(ROLE_HOME[uiRole] || "/student");
-    }
-  }, [initialized, authUser, accessToken, router]);
-
-  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setError("");
-
-    if (password.length < MIN_PW) {
-      setError(`Password must be at least ${MIN_PW} characters.`);
-      return;
-    }
-    if (password !== confirm) {
-      setError("Passwords do not match.");
-      return;
-    }
-
-    const form = new FormData(e.currentTarget);
-    const fullName = String(form.get("fullName") || "").trim();
-    const email = String(form.get("email") || "").trim();
-    const department = String(form.get("department") || "").trim() || undefined;
-
-    const payload =
-      mode === "regular"
-        ? {
-          fullName,
-          email,
-          password,
-          userType,
-          department,
-          enrollmentNumber: String(form.get("enrollmentNumber") || "").trim(),
-        }
-        : {
-          fullName,
-          email,
-          password,
-          userType,
-          department,
-          ugNumber: String(form.get("ugNumber") || "").trim(),
-        };
-
-    setLoading(true);
-    try {
-      await useAuthStore.getState().register(payload);
-      const loggedInUser = await useAuthStore.getState().login({
-        email: payload.email,
-        password: payload.password,
-      });
-      useDemoStore.getState().loginAsApiUser(loggedInUser);
-      const uiRole = backendRoleToUiRole(loggedInUser);
-      router.push(ROLE_HOME[uiRole]);
-    } catch (err) {
-      setError(getApiErrorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
   return (
-    <div className="min-h-screen relative flex items-center justify-center w-full max-w-full overflow-x-hidden">
-      {/* Blob background */}
-      <div className="blob-container">
-        <div className="blob blob-1" />
-        <div className="blob blob-2" />
-        <div className="blob blob-3" />
-      </div>
-
-      {/* Back to home */}
-      <Link
-        href="/"
-        className="fixed top-6 left-6 md:left-12 flex items-center gap-[7px] z-[201]"
-      >
-        <div className="w-[7px] h-[7px] rounded-full bg-[var(--accent)] flex-shrink-0" />
-        <div className="text-[1.1rem] leading-none">
-          <span className="font-extrabold text-[var(--col-primary)] tracking-[-0.02em] font-[family-name:var(--font-display)]">PU</span>
-          <span className="font-normal text-[var(--col-secondary)] font-[family-name:var(--font-cursive)]">verse</span>
-        </div>
-      </Link>
-
-      <div className="relative z-10 w-full max-w-[480px] mx-auto px-6 md:px-12 py-20">
-        <p className="flex items-center gap-[10px] text-[0.68rem] tracking-[0.22em] uppercase text-[var(--col-dim)] mb-4 font-[family-name:var(--font-mono)]">
-          <span className="inline-block w-5 h-px bg-[var(--accent)] flex-shrink-0" />
-          Get started
-        </p>
-        <h1 className="text-[clamp(1.8rem,4vw,2.8rem)] font-bold tracking-[-0.03em] leading-[1.1] text-[var(--col-primary)] mb-2 font-[family-name:var(--font-display)]">
-          Register
-          <span className="text-[var(--accent)] font-[family-name:var(--font-cursive)] font-normal text-[0.7em]"> .</span>
-        </h1>
-        <p className="text-[0.88rem] text-[var(--col-secondary)] leading-[1.6] mb-6 font-[family-name:var(--font-ui)]">
-          Create your PUVerse account to explore events, clubs and communities.
-        </p>
-
-        {/* ── Segmented switcher ─────────────────────────────────────────── */}
-        <div
-          className="flex gap-1 p-1 rounded-[18px] mb-7"
-          style={{
-            background: "hsl(0 0% 96% / 0.55)",
-            border: "1px solid hsl(0 0% 85% / 0.5)",
-          }}
-          role="tablist"
-          aria-label="Student type"
-        >
-          {(
-            [
-              { id: "regular", label: "Regular Student", Icon: GraduationCap },
-              { id: "fresher", label: "1st Year Fresher", Icon: User2 },
-            ] as { id: StudentMode; label: string; Icon: React.ElementType }[]
-          ).map(({ id, label, Icon }) => {
-            const active = mode === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => { setMode(id); setError(""); }}
-                className="flex-1 flex items-center justify-center gap-2 text-[0.78rem] font-semibold py-2.5 rounded-[14px] transition-all duration-200 cursor-pointer font-[family-name:var(--font-ui)]"
-                style={
-                  active
-                    ? { background: "var(--col-primary)", color: "var(--bg)", boxShadow: "0 2px 12px hsl(0 0% 10% / 0.18)" }
-                    : { background: "transparent", color: "var(--col-secondary)" }
-                }
-              >
-                <Icon className="w-4 h-4 flex-shrink-0" strokeWidth={1.7} />
-                {label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* ── Mode description pill ──────────────────────────────────────── */}
-        <div
-          className="mb-6 px-3.5 py-2.5 rounded-[12px] text-[0.76rem] leading-[1.6] font-[family-name:var(--font-ui)]"
-          style={{
-            background: mode === "regular"
-              ? "hsl(25 65% 45% / 0.08)"
-              : "hsl(220 60% 55% / 0.08)",
-            border: mode === "regular"
-              ? "1px solid hsl(25 65% 45% / 0.2)"
-              : "1px solid hsl(220 60% 55% / 0.2)",
-            color: "var(--col-secondary)",
-          }}
-        >
-          {mode === "regular"
-            ? <>
-              Use your <strong className="text-[var(--col-primary)]">Enrollment Number</strong> and{" "}
-              <strong className="text-[var(--col-primary)]">@paruluniversity.ac.in</strong> email.
-            </>
-            : <>
-              Use your <strong className="text-[var(--col-primary)]">UG Number</strong> (e.g. UG20261042) and{" "}
-              <strong className="text-[var(--col-primary)]">personal email</strong>.
-              You can link your official email later.
-            </>}
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-5" noValidate>
-          {/* Full Name */}
-          <div className="space-y-1.5">
-            <label htmlFor="fullName" className={labelClass}>
-              Full Name <span className="text-[var(--accent)]">*</span>
-            </label>
-            <Squircle cornerRadius={18} cornerSmoothing={1} className={fieldShell}>
-              <input
-                id="fullName"
-                name="fullName"
-                type="text"
-                placeholder="User full name"
-                autoComplete="name"
-                required
-                className={inputBase}
-              />
-              <Squircle cornerRadius={14} cornerSmoothing={1} className="w-[38px] h-[38px] border border-[var(--col-primary)]/20 flex items-center justify-center flex-shrink-0">
-                <svg viewBox="0 0 24 24" className="w-[13px] h-[13px] stroke-[var(--col-secondary)] fill-none stroke-[1.5]" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" />
-                </svg>
-              </Squircle>
-            </Squircle>
-          </div>
-
-          {/* ── Dynamic identifier field ───────────────────────────────── */}
-          {mode === "regular" ? (
-            <div className="space-y-1.5">
-              <label htmlFor="enrollmentNumber" className={labelClass}>
-                Enrollment Number <span className="text-[var(--accent)]">*</span>
-              </label>
-              <Squircle cornerRadius={18} cornerSmoothing={1} className={fieldShell}>
-                <input
-                  id="enrollmentNumber"
-                  name="enrollmentNumber"
-                  type="text"
-                  placeholder="e.g. 21010112001"
-                  autoComplete="off"
-                  required
-                  pattern="\d{10,}"
-                  title="Must be at least 10 digits"
-                  className={inputBase}
-                />
-                <Squircle cornerRadius={14} cornerSmoothing={1} className="w-[38px] h-[38px] border border-[var(--col-primary)]/20 flex items-center justify-center flex-shrink-0">
-                  <GraduationCap className="w-[14px] h-[14px] text-[var(--col-secondary)]" strokeWidth={1.5} />
-                </Squircle>
-              </Squircle>
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              <label htmlFor="ugNumber" className={labelClass}>
-                UG Number <span className="text-[var(--accent)]">*</span>
-              </label>
-              <Squircle cornerRadius={18} cornerSmoothing={1} className={fieldShell}>
-                <input
-                  id="ugNumber"
-                  name="ugNumber"
-                  type="text"
-                  placeholder="e.g. 26UG123456"
-                  autoComplete="off"
-                  required
-                  pattern="^UG\d{7,}$"
-                  title="Must start with UG followed by at least 7 digits"
-                  className={inputBase}
-                />
-                <Squircle cornerRadius={14} cornerSmoothing={1} className="w-[38px] h-[38px] border border-[var(--col-primary)]/20 flex items-center justify-center flex-shrink-0">
-                  <User2 className="w-[14px] h-[14px] text-[var(--col-secondary)]" strokeWidth={1.5} />
-                </Squircle>
-              </Squircle>
-            </div>
-          )}
-
-          {/* ── Dynamic email field ────────────────────────────────────── */}
-          <div className="space-y-1.5">
-            <label htmlFor="email" className={labelClass}>
-              {mode === "regular" ? "University Email" : "Personal Email"}{" "}
-              <span className="text-[var(--accent)]">*</span>
-            </label>
-            <Squircle cornerRadius={18} cornerSmoothing={1} className={fieldShell}>
-              <input
-                id="email"
-                name="email"
-                type="email"
-                placeholder={
-                  mode === "regular"
-                    ? "student@paruluniversity.ac.in"
-                    : "student@gmail.com"
-                }
-                autoComplete="email"
-                required
-                className={inputBase}
-              />
-              <Squircle cornerRadius={14} cornerSmoothing={1} className="w-[38px] h-[38px] border border-[var(--col-primary)]/20 flex items-center justify-center flex-shrink-0">
-                <svg viewBox="0 0 24 24" className="w-[13px] h-[13px] stroke-[var(--col-secondary)] fill-none stroke-[1.5]" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
-                  <polyline points="22,6 12,13 2,6" />
-                </svg>
-              </Squircle>
-            </Squircle>
-          </div>
-
-          {/* Department */}
-          <div className="space-y-1.5">
-            <label htmlFor="department" className={labelClass}>
-              Department / Stream <span className="text-[0.58rem] text-[var(--col-dim)] normal-case">(optional)</span>
-            </label>
-            <Squircle cornerRadius={18} cornerSmoothing={1} className={fieldShell}>
-              <input
-                id="department"
-                name="department"
-                type="text"
-                placeholder="e.g. Computer Science & Engineering"
-                autoComplete="off"
-                className={inputBase}
-              />
-            </Squircle>
-          </div>
-
-          {/* User Type */}
-          <div className="space-y-1.5">
-            <label htmlFor="userType" className={labelClass}>
-              Account Type <span className="text-[var(--accent)]">*</span>
-            </label>
-            <Squircle cornerRadius={18} cornerSmoothing={1} className={`relative ${fieldShell}`}>
-              <select
-                id="userType"
-                name="userType"
-                value={userType}
-                onChange={(e) => setUserType(e.target.value as UserType)}
-                required
-                className={`${inputBase} pr-12 appearance-none cursor-pointer`}
-              >
-                <option value="STUDENT">Student</option>
-                <option value="FACULTY">Faculty</option>
-              </select>
-              <Squircle cornerRadius={14} cornerSmoothing={1} className="pointer-events-none absolute right-[5px] top-1/2 -translate-y-1/2 w-[38px] h-[38px] border border-[var(--col-primary)]/20 flex items-center justify-center">
-                <ChevronDown className="w-[15px] h-[15px] text-[var(--col-secondary)]" strokeWidth={1.6} />
-              </Squircle>
-            </Squircle>
-          </div>
-
-          {/* Password + Confirm */}
-          <PwField
-            id="password"
-            label="Password"
-            value={password}
-            onChange={setPassword}
-            placeholder="Minimum 8 characters"
-            autoComplete="new-password"
-          />
-          <PwField
-            id="confirmPassword"
-            label="Confirm Password"
-            value={confirm}
-            onChange={setConfirm}
-            placeholder="Re-enter your password"
-            autoComplete="new-password"
-          />
-
-          {error && (
-            <p role="alert" className="text-[0.78rem] text-[var(--danger)] font-[family-name:var(--font-ui)]">
-              {error}
-            </p>
-          )}
-
-          {/* Submit */}
-          <Squircle
-            cornerRadius={22}
-            cornerSmoothing={1}
-            className="group w-full inline-flex items-center justify-between text-[0.92rem] font-medium tracking-[0.04em] pl-7 pr-[6px] py-[6px] bg-[var(--col-primary)] text-[var(--bg)] transition-all duration-300 hover:opacity-80 font-[family-name:var(--font-display)] cursor-pointer disabled:opacity-50"
-            style={{ boxShadow: "0 2px 16px var(--shadow-lg)" }}
-            asChild
-          >
-            <button type="submit" disabled={loading}>
-              {loading ? "Creating account..." : "Create Account"}
-              <Squircle cornerRadius={18} cornerSmoothing={1} className="w-[46px] h-[46px] border border-white/70 flex items-center justify-center flex-shrink-0">
-                <svg viewBox="0 0 24 24" className="w-[16px] h-[16px] stroke-current fill-none stroke-2 transition-transform duration-300 -rotate-45 group-hover:rotate-0" strokeLinecap="round">
-                  <line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" />
-                </svg>
-              </Squircle>
-            </button>
-          </Squircle>
-        </form>
-
-        <p className="mt-6 text-center text-[0.8rem] text-[var(--col-secondary)] font-[family-name:var(--font-ui)]">
-          Already have an account?{" "}
-          <Link href="/login" className="text-[var(--accent)] hover:text-[var(--accent-dark)] font-medium transition-colors duration-200">
-            Login
-          </Link>
-        </p>
-      </div>
-
-      {/* ── Success modal ─────────────────────────────────────────────────── */}
-      {showSuccess && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
-          <div
-            className="absolute inset-0 bg-[hsl(0_0%_10%_/_0.4)] backdrop-blur-sm"
-            onClick={() => setShowSuccess(false)}
-          />
-          <Squircle
-            cornerRadius={20}
-            cornerSmoothing={1}
-            className="relative z-10 w-full max-w-sm p-8"
-            style={{
-              background: "hsl(0 0% 96% / 0.85)",
-              backdropFilter: "blur(24px)",
-              WebkitBackdropFilter: "blur(24px)",
-              boxShadow: "0 8px 40px var(--shadow-lg), inset 0 1px 0 var(--glow)",
-            }}
-          >
-            <div className="text-center">
-              <div className="w-12 h-12 rounded-full bg-[var(--positive-bg)] flex items-center justify-center mx-auto mb-4">
-                <svg viewBox="0 0 24 24" className="w-6 h-6 stroke-[var(--positive)] fill-none stroke-2" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-              </div>
-              <h2 className="text-[1.1rem] font-semibold text-[var(--col-primary)] mb-2 font-[family-name:var(--font-display)]">
-                Registration Successful
-              </h2>
-              <p className="text-[0.84rem] text-[var(--col-secondary)] mb-6 font-[family-name:var(--font-ui)]">
-                {mode === "fresher"
-                  ? "Your account is ready! You can link your official university email anytime from your profile."
-                  : "Your account has been created. Please login to continue exploring PUVerse."}
-              </p>
-              <Squircle
-                cornerRadius={16}
-                cornerSmoothing={1}
-                className="group w-full inline-flex items-center justify-center gap-[10px] text-[0.8rem] font-medium tracking-[0.04em] px-5 py-[11px] bg-[var(--col-primary)] text-[var(--bg)] transition-all duration-300 hover:opacity-80 font-[family-name:var(--font-display)] cursor-pointer"
-                style={{ boxShadow: "0 2px 16px var(--shadow-lg)" }}
-                asChild
-              >
-                <button onClick={() => { setShowSuccess(false); router.push("/login"); }}>
-                  Go to Login
-                  <Squircle cornerRadius={10} cornerSmoothing={1} className="w-[26px] h-[26px] border border-white/70 flex items-center justify-center flex-shrink-0">
-                    <svg viewBox="0 0 24 24" className="w-[10px] h-[10px] stroke-current fill-none stroke-2 transition-transform duration-300 -rotate-45 group-hover:rotate-0" strokeLinecap="round">
-                      <line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" />
-                    </svg>
-                  </Squircle>
-                </button>
-              </Squircle>
-            </div>
-          </Squircle>
-        </div>
-      )}
-    </div>
+    <Suspense fallback={<div className="min-h-screen flex items-center justify-center">Loading...</div>}>
+      <RegisterContent />
+    </Suspense>
   );
 }

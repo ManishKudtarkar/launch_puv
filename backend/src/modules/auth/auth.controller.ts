@@ -1,5 +1,8 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { AuthService } from './auth.service';
+import { GoogleOAuthService } from './google-oauth.service';
+import { CompleteGoogleRegistrationDto } from './dto/complete-google-registration.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { AuthenticatedUser } from './types/authenticated-user.type';
@@ -14,22 +17,65 @@ import { DirectResetPasswordDto } from './dto/direct-reset-password.dto';
 import { ApiBearerAuth } from '@nestjs/swagger'; // add this import
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly googleOAuthService: GoogleOAuthService,
+  ) {}
 
   @Post('register')
   @Throttle({ default: { limit: 10, ttl: 60000 } })
-  async register(@Body() dto: RegisterDto) {
-    return this.authService.register(
-      dto.fullName,
-      dto.email,
-      dto.password,
-      dto.userType,
-      {
-        department: dto.department,
-        ugNumber: dto.ugNumber,
-        enrollmentNumber: dto.enrollmentNumber,
-      },
+  async register(@Body() _dto: RegisterDto) {
+    throw new ForbiddenException(
+      'Direct password registration is disabled. Please register using Google OAuth.',
     );
+  }
+
+  @Get('google/start')
+  async googleStart(
+    @Query('accountType') accountType: string,
+    @Query('flow') flow: string,
+    @Res() res: Response,
+  ) {
+    const url = this.googleOAuthService.buildStartUrl(accountType, flow);
+    return res.redirect(url);
+  }
+
+  @Get('google/callback')
+  async googleCallback(
+    @Query('code') code: string,
+    @Query('state') state: string,
+    @Query('error') error: string,
+    @Res() res: Response,
+  ) {
+    const redirectUrl = await this.googleOAuthService.handleCallback(
+      { code, state, error },
+      res,
+    );
+    return res.redirect(redirectUrl);
+  }
+
+  @Get('google/onboarding-session')
+  async googleOnboardingSession(@Req() req: Request) {
+    return this.googleOAuthService.getOnboardingSession(req);
+  }
+
+  @Post('google/complete-registration')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  async googleCompleteRegistration(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body() dto: CompleteGoogleRegistrationDto,
+  ) {
+    return this.googleOAuthService.completeRegistration(req, res, dto);
+  }
+
+  @Post('google/exchange')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  async googleExchange(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.googleOAuthService.exchangeLoginSession(req, res);
   }
 
   @Post('login')
